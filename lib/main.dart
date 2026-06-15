@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'helper/strings.dart' as string;
 import 'screens/mainScreen.dart';
 import 'services/catalog_seed_service.dart';
+import 'utils/app_orientation.dart';
 import 'utils/app_theme.dart';
 import 'utils/app_theme_controller.dart';
 
@@ -38,13 +39,15 @@ class _MyAppState extends State<MyApp> {
   @override
   Widget build(BuildContext context) {
     final themeController = AppThemeController.instance;
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: string.AppStrings.appName,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
-      themeMode: themeController.themeMode,
-      home: MainScreen(),
+    return OrientationPolicy(
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        title: string.AppStrings.appName,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: themeController.themeMode,
+        home: MainScreen(),
+      ),
     );
   }
 }

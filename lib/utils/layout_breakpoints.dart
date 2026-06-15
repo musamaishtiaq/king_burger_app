@@ -41,6 +41,28 @@ double contentMaxWidth(BuildContext context) {
 bool isTabletOrWider(BuildContext context) =>
     MediaQuery.sizeOf(context).width >= 600;
 
+/// Stable across rotation — use for device class, not current width bucket.
+bool isTabletDevice(BuildContext context) =>
+    isTabletDeviceSize(MediaQuery.sizeOf(context));
+
+bool isTabletDeviceSize(Size size) => size.shortestSide >= 600;
+
+/// Tablet landscape: items + bill side-by-side on create-order screen.
+bool useOrderScreenSplitLayout(BuildContext context) =>
+    isTabletDevice(context) &&
+    MediaQuery.orientationOf(context) == Orientation.landscape;
+
+/// Create-order grid: fixed 3 cols on tablet so rotation does not reshuffle the menu.
+int orderScreenGridCrossAxisCount(BuildContext context) {
+  if (isTabletDevice(context)) return 3;
+  return 2;
+}
+
+double orderScreenGridChildAspectRatio(BuildContext context) {
+  if (isTabletDevice(context)) return 0.68;
+  return orderItemsGridChildAspectRatio(context);
+}
+
 /// Side navigation instead of bottom bar (typical from 600dp up).
 bool useNavigationRailLayout(BuildContext context) =>
     MediaQuery.sizeOf(context).width >= 600;

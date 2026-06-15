@@ -409,43 +409,79 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
   @override
   Widget build(BuildContext context) {
     final filteredProducts = _filterProducts();
+    final useSplit = useOrderScreenSplitLayout(context);
+
+    final body = useSplit
+        ? _buildSplitOrderBody(filteredProducts)
+        : _buildTabbedOrderBody(filteredProducts);
 
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.order == null ? 'Add Order' : 'Edit Order'),
       ),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: contentMaxWidth(context)),
-          child: Column(
-            children: [
-              Container(
-                margin: EdgeInsets.fromLTRB(
-                  horizontalScreenPadding(context),
-                  12,
-                  horizontalScreenPadding(context),
-                  8,
-                ),
-                decoration: BoxDecoration(
-                  color: context.extras.mutedFill,
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Row(
-                  children: [
-                    _buildTopTab('Items', 0),
-                    _buildTopTab('Bill ($_count)', 1),
-                  ],
-                ),
+      body: useSplit
+          ? body
+          : Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: contentMaxWidth(context)),
+                child: body,
               ),
-              Expanded(
-                child: _selectedTab == 0
-                    ? _buildItemsTab(filteredProducts)
-                    : _buildBillTab(),
-              ),
-            ],
-          ),
+            ),
+    );
+  }
+
+  Widget _buildTabbedOrderBody(List<Product> filteredProducts) {
+    return Column(
+      children: [
+        _buildOrderTabSwitcher(),
+        Expanded(
+          child: _selectedTab == 0
+              ? _buildItemsTab(filteredProducts)
+              : _buildBillTab(),
         ),
+      ],
+    );
+  }
+
+  Widget _buildSplitOrderBody(List<Product> filteredProducts) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          flex: 3,
+          child: _buildItemsTab(filteredProducts, inSplitPanel: true),
+        ),
+        VerticalDivider(
+          width: 1,
+          thickness: 0.5,
+          color: Theme.of(context).dividerColor,
+        ),
+        Expanded(
+          flex: 1,
+          child: _buildBillTab(inSplitPanel: true),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOrderTabSwitcher() {
+    return Container(
+      margin: EdgeInsets.fromLTRB(
+        horizontalScreenPadding(context),
+        12,
+        horizontalScreenPadding(context),
+        8,
+      ),
+      decoration: BoxDecoration(
+        color: context.extras.mutedFill,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          _buildTopTab('Items', 0),
+          _buildTopTab('Bill ($_count)', 1),
+        ],
       ),
     );
   }
@@ -479,7 +515,8 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
     );
   }
 
-  Widget _buildItemsTab(List<Product> filteredProducts) {
+  Widget _buildItemsTab(List<Product> filteredProducts, {bool inSplitPanel = false}) {
+    final hPad = inSplitPanel ? 12.0 : horizontalScreenPadding(context);
     return Column(
       children: [
         SizedBox(
@@ -487,7 +524,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             padding: EdgeInsets.symmetric(
-              horizontal: horizontalScreenPadding(context),
+              horizontal: hPad,
               vertical: 8,
             ),
             itemCount: _categories.length + 1,
@@ -522,16 +559,16 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                 )
               : GridView.builder(
                   padding: EdgeInsets.fromLTRB(
-                    horizontalScreenPadding(context),
+                    hPad,
                     8,
-                    horizontalScreenPadding(context),
+                    hPad,
                     16,
                   ),
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: catalogGridCrossAxisCount(context),
+                    crossAxisCount: orderScreenGridCrossAxisCount(context),
                     mainAxisSpacing: 8,
                     crossAxisSpacing: 8,
-                    childAspectRatio: orderItemsGridChildAspectRatio(context),
+                    childAspectRatio: orderScreenGridChildAspectRatio(context),
                   ),
                   itemCount: filteredProducts.length,
                   itemBuilder: (context, index) {
@@ -630,44 +667,62 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
     );
   }
 
-  Widget _buildBillTab() {
+  Widget _buildBillTab({bool inSplitPanel = false}) {
+    final hPad = inSplitPanel ? 8.0 : 16.0;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     return Form(
       key: _formKey,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 16 + bottomInset),
         children: [
+          if (inSplitPanel) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                'Bill ($_count)',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+              ),
+            ),
+          ],
           if (_orderItems.isNotEmpty) ...[
             Card(
               child: Column(
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.shopping_cart,
-                          color: AppColors.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Order Items',
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w800),
-                        ),
-                      ],
+                  if (!inSplitPanel)
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.shopping_cart,
+                            color: AppColors.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Order Items',
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
                   ..._orderItems.map((item) {
                     final name = _displayNameForOrderItem(item);
                     final unitStr = item.price.toStringAsFixed(0);
                     final subStr =
                         (item.quantity * item.price).toStringAsFixed(0);
                     return ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: inSplitPanel ? 8 : 12,
                         vertical: 2,
                       ),
-                      title: Text(name),
+                      title: Text(
+                        name,
+                        maxLines: inSplitPanel ? 2 : null,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                       subtitle: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -684,10 +739,13 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                       ),
                       trailing: Text(
                         'Rs. $subStr',
-                        style: const TextStyle(fontWeight: FontWeight.w800),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: inSplitPanel ? 12 : null,
+                        ),
                       ),
                     );
-                  }).toList(),
+                  }),
                 ],
               ),
             ),
@@ -738,22 +796,23 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
           ],
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(14),
+              padding: EdgeInsets.all(inSplitPanel ? 10 : 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.receipt, color: AppColors.primary),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Order Details',
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w800),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
+                  if (!inSplitPanel)
+                    Row(
+                      children: [
+                        const Icon(Icons.receipt, color: AppColors.primary),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Order Details',
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                      ],
+                    ),
+                  if (!inSplitPanel) const SizedBox(height: 8),
                   TextFormField(
                     initialValue: _orderNumber,
                     readOnly: true,
@@ -852,6 +911,14 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
 
     // ===== Order Details =====
     if (showDetails) {
+      bytes += generator.text(
+        Order.slipDisplayNumber(order.orderNumber),
+        styles: const PosStyles(
+          bold: true,
+          height: PosTextSize.size2,
+        ),
+      );
+      bytes += generator.feed(1);
       final logoPath = prefs.getString('receiptLogoPath')?.trim() ?? '';
       if (logoPath.isNotEmpty) {
         final logoFile = File(logoPath);
