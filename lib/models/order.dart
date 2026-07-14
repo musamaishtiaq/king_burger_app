@@ -1,5 +1,8 @@
 import 'package:intl/intl.dart';
 
+import 'order/order_status.dart';
+import 'sync/sync_status.dart';
+
 class Order {
   int? id;
   String orderNumber;
@@ -9,6 +12,15 @@ class Order {
   double totalPrice;
   bool isProcessed;
   bool isCashOnDelivery;
+  OrderStatus status;
+  int? processingStartedAtMs;
+  int? processingEndsAtMs;
+  int? readyAtMs;
+  String? serverId;
+  String? clientRequestId;
+  EntitySyncStatus syncStatus;
+  int syncAttempts;
+  int? lastSyncAttemptMs;
 
   static final DateFormat _storedDisplayFormat =
       DateFormat('yyyy-MM-dd hh:mm:ss a', 'en_US');
@@ -61,10 +73,20 @@ class Order {
     required this.totalPrice,
     this.isProcessed = false,
     this.isCashOnDelivery = false,
-  });
+    OrderStatus? status,
+    this.processingStartedAtMs,
+    this.processingEndsAtMs,
+    this.readyAtMs,
+    this.serverId,
+    this.clientRequestId,
+    this.syncStatus = EntitySyncStatus.synced,
+    this.syncAttempts = 0,
+    this.lastSyncAttemptMs,
+  }) : status = status ??
+            (isProcessed ? OrderStatus.completed : OrderStatus.queued);
 
-  // Convert a Order object into a Map object
   Map<String, dynamic> toMap() {
+    final processed = status == OrderStatus.completed;
     return {
       'id': id,
       'orderNumber': orderNumber,
@@ -72,13 +94,26 @@ class Order {
       'dateTime': dateTime,
       'dateTimeEpoch': dateTimeEpoch,
       'totalPrice': totalPrice,
-      'isProcessed': isProcessed ? 1 : 0,
+      'isProcessed': processed ? 1 : 0,
       'isCashOnDelivery': isCashOnDelivery ? 1 : 0,
+      'status': status.dbValue,
+      'processing_started_at': processingStartedAtMs,
+      'processing_ends_at': processingEndsAtMs,
+      'ready_at': readyAtMs,
+      'server_id': serverId,
+      'client_request_id': clientRequestId,
+      'sync_status': syncStatus.dbValue,
+      'sync_attempts': syncAttempts,
+      'last_sync_attempt': lastSyncAttemptMs,
     };
   }
 
-  // Extract a Order object from a Map object
   factory Order.fromMap(Map<String, dynamic> map) {
+    final processed = map['isProcessed'] == 1;
+    final status = map['status'] != null
+        ? OrderStatus.fromDb(map['status'] as String?)
+        : (processed ? OrderStatus.completed : OrderStatus.queued);
+
     return Order(
       id: map['id'],
       orderNumber: map['orderNumber'],
@@ -86,8 +121,25 @@ class Order {
       dateTime: map['dateTime'],
       dateTimeEpoch: map['dateTimeEpoch'] as int?,
       totalPrice: map['totalPrice'],
-      isProcessed: map['isProcessed'] == 1,
+      isProcessed: status == OrderStatus.completed,
       isCashOnDelivery: map['isCashOnDelivery'] == 1,
+      status: status,
+      processingStartedAtMs: map['processing_started_at'] as int?,
+      processingEndsAtMs: map['processing_ends_at'] as int?,
+      readyAtMs: map['ready_at'] as int?,
+      serverId: map['server_id'] as String?,
+      clientRequestId: map['client_request_id'] as String?,
+      syncStatus: EntitySyncStatus.fromDb(map['sync_status'] as int?),
+      syncAttempts: (map['sync_attempts'] as num?)?.toInt() ?? 0,
+      lastSyncAttemptMs: map['last_sync_attempt'] as int?,
     );
+  }
+
+  Duration? get processingTimeRemaining {
+    final endsAt = processingEndsAtMs;
+    if (endsAt == null || status != OrderStatus.processing) return null;
+    final remainingMs = endsAt - DateTime.now().millisecondsSinceEpoch;
+    if (remainingMs <= 0) return Duration.zero;
+    return Duration(milliseconds: remainingMs);
   }
 }

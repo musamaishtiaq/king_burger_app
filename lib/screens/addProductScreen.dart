@@ -9,6 +9,7 @@ import '../utils/app_colors.dart';
 import '../utils/app_theme_extensions.dart';
 import '../utils/layout_breakpoints.dart';
 import '../utils/local_image.dart';
+import '../services/catalog_service.dart';
 import '../widgets/category_picker_tile.dart';
 import '../widgets/dbHelper.dart';
 
@@ -164,7 +165,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
     _formKey.currentState!.save();
 
     if (widget.product == null) {
-      final id = await _dbHelper.insertProduct(
+      final id = await CatalogService.instance.createProduct(
         Product(
           name: _name,
           categoryId: _selectedCategoryId!,
@@ -182,9 +183,11 @@ class _AddProductScreenState extends State<AddProductScreen> {
           'products',
           id,
         );
-        await _dbHelper.updateProduct(
+        final existing = await _dbHelper.getProduct(id);
+        await CatalogService.instance.updateProduct(
           Product(
             id: id,
+            serverId: existing?.serverId,
             name: _name,
             categoryId: _selectedCategoryId!,
             price: _price,
@@ -207,9 +210,10 @@ class _AddProductScreenState extends State<AddProductScreen> {
       } else if (_clearImage) {
         imgPath = null;
       }
-      await _dbHelper.updateProduct(
+      await CatalogService.instance.updateProduct(
         Product(
           id: widget.product!.id,
+          serverId: widget.product!.serverId,
           name: _name,
           categoryId: _selectedCategoryId!,
           price: _price,

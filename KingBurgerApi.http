@@ -1,0 +1,263 @@
+@KingBurgerApi_HostAddress = https://localhost:7136
+@accessToken = {{login.response.body.data.accessToken}}
+@refreshToken = {{login.response.body.data.refreshToken}}
+@shopId = {{login.response.body.data.shopId}}
+
+### Health check
+GET {{KingBurgerApi_HostAddress}}/api/v1/health
+Accept: application/json
+
+###
+
+### Register shop
+POST {{KingBurgerApi_HostAddress}}/api/v1/auth/register
+Content-Type: application/json
+
+{
+  "shopName": "King Burger",
+  "ownerName": "Ali",
+  "email": "owner@example.com",
+  "password": "Password123!",
+  "phone": "+923001234567"
+}
+
+###
+
+### Login
+# @name login
+POST {{KingBurgerApi_HostAddress}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "owner@example.com",
+  "password": "Password123!"
+}
+
+###
+
+### Refresh token
+POST {{KingBurgerApi_HostAddress}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{refreshToken}}"
+}
+
+###
+
+### Get shop profile
+GET {{KingBurgerApi_HostAddress}}/api/v1/shops/me
+Authorization: Bearer {{accessToken}}
+Accept: application/json
+
+###
+
+### Get menu version
+GET {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/menu/version
+Authorization: Bearer {{accessToken}}
+Accept: application/json
+
+###
+
+### Get full menu
+GET {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/menu
+Authorization: Bearer {{accessToken}}
+Accept: application/json
+
+###
+
+### Create category
+# @name createCategory
+POST {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/categories
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Burgers",
+  "imageUrl": null,
+  "displayOrder": 1
+}
+
+###
+
+### Create product
+# @name createProduct
+POST {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/products
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "categoryId": "{{createCategory.response.body.data.categoryId}}",
+  "name": "Zinger Burger",
+  "price": 450,
+  "description": "Spicy chicken burger",
+  "displayOrder": 1,
+  "isAvailable": true,
+  "isDeal": false
+}
+
+###
+
+### Create order
+# @name createOrder
+POST {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/orders
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "clientRequestId": "11111111-1111-1111-1111-111111111111",
+  "orderNumber": "A_0001",
+  "orderType": "dine-in",
+  "customerName": "Ali",
+  "createdBy": "primary",
+  "deviceId": "22222222-2222-2222-2222-222222222222",
+  "items": [
+    {
+      "productId": "{{createProduct.response.body.data.productId}}",
+      "productName": "Zinger Burger",
+      "quantity": 2,
+      "unitPrice": 450,
+      "totalPrice": 900
+    }
+  ],
+  "discount": 0,
+  "tax": 0,
+  "totalAmount": 900,
+  "createdAtUtc": "2026-06-20T10:30:00Z"
+}
+
+###
+
+### List ready orders
+GET {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/orders?status=ready
+Authorization: Bearer {{accessToken}}
+Accept: application/json
+
+###
+
+### Mark order completed
+PATCH {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/orders/{{createOrder.response.body.data.serverId}}/status
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "status": "completed"
+}
+
+###
+
+### List orders
+GET {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/orders?page=1&pageSize=50
+Authorization: Bearer {{accessToken}}
+Accept: application/json
+
+###
+
+### Create secondary account
+# @name createSecondary
+POST {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/secondary-accounts
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "identifierLetter": "B",
+  "label": "Delivery Counter"
+}
+
+###
+
+### Create LCD device
+# @name createLcd
+POST {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/lcd-devices
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "deviceName": "Kitchen Screen 1",
+  "refreshIntervalSeconds": 10,
+  "processingDurationSeconds": 300,
+  "maxConcurrentProcessingOrders": 3,
+  "showCategoryIds": ["{{createCategory.response.body.data.categoryId}}"],
+  "showItemAggregate": true,
+  "showReadyColumn": false,
+  "columnConfig": {
+    "showQueued": true,
+    "showProcessing": true
+  }
+}
+
+###
+
+### Pair secondary device
+# @name pairSecondary
+POST {{KingBurgerApi_HostAddress}}/api/v1/devices/pair
+Content-Type: application/json
+
+{
+  "referenceKey": "{{createSecondary.response.body.data.referenceKey}}",
+  "deviceType": "secondary",
+  "deviceUuid": "33333333-3333-3333-3333-333333333333",
+  "deviceName": "Samsung Tab A",
+  "appVersion": "1.0.2"
+}
+
+###
+
+### Pair display device
+# @name pairDisplay
+POST {{KingBurgerApi_HostAddress}}/api/v1/devices/pair
+Content-Type: application/json
+
+{
+  "referenceKey": "{{createLcd.response.body.data.referenceKey}}",
+  "deviceType": "display",
+  "deviceUuid": "44444444-4444-4444-4444-444444444444",
+  "deviceName": "Kitchen LCD",
+  "appVersion": "1.0.2"
+}
+
+###
+
+@deviceToken = {{pairSecondary.response.body.data.deviceToken}}
+
+### Get menu version with device token (secondary)
+GET {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/menu/version
+Authorization: Bearer {{deviceToken}}
+Accept: application/json
+
+###
+
+### Get full menu with device token (secondary)
+GET {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/menu
+Authorization: Bearer {{deviceToken}}
+Accept: application/json
+
+###
+
+@deviceToken = {{pairDisplay.response.body.data.deviceToken}}
+
+### Get display board
+GET {{KingBurgerApi_HostAddress}}/api/v1/shops/{{shopId}}/display-board?lcdDeviceId={{createLcd.response.body.data.deviceId}}
+Authorization: Bearer {{deviceToken}}
+Accept: application/json
+
+###
+
+### Unpair device
+POST {{KingBurgerApi_HostAddress}}/api/v1/devices/unpair
+Authorization: Bearer {{deviceToken}}
+Content-Type: application/json
+
+{
+  "refreshToken": "{{pairDisplay.response.body.data.refreshToken}}"
+}
+
+###
+
+### SignalR hub (connect via WebSocket)
+# URL: wss://localhost:7136/hubs/shop?access_token={{accessToken}}
+# Events: MenuUpdated, OrderCreated, OrderStatusChanged, LCDConfigUpdated, DevicePaired, DeviceUnpaired
+# Client methods: JoinShopGroup(shopId), LeaveShopGroup(shopId)
+
+###
+

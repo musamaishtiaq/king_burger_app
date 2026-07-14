@@ -7,6 +7,7 @@ import '../utils/app_colors.dart';
 import '../utils/app_theme_extensions.dart';
 import '../utils/layout_breakpoints.dart';
 import '../utils/local_image.dart';
+import '../services/catalog_service.dart';
 import '../widgets/add_new_fab.dart';
 import '../widgets/dbHelper.dart';
 
@@ -47,12 +48,12 @@ class _CategoryListScreenState extends State<CategoryListScreen> {
   }
 
   Future<void> _deleteCategory(int id) async {
-    await _dbHelper.deleteCategory(id);
+    await CatalogService.instance.deleteCategory(id);
     await _fetchCategories();
   }
 
   Future<void> _toggleCategoryVisible(Category category) async {
-    await _dbHelper.updateCategory(
+    await CatalogService.instance.updateCategory(
       category.copyWith(isVisible: !category.isVisible),
     );
     _fetchCategories();

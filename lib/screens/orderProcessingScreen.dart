@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/order.dart';
+import '../models/order/order_status.dart';
 import '../models/orderItem.dart';
 import '../models/product.dart';
-import '../widgets/dbHelper.dart';
-import '../screens/orderDetailsScreen.dart';
+import '../services/order_lifecycle_service.dart';
 import '../utils/app_colors.dart';
 import '../utils/app_theme_extensions.dart';
+import '../utils/order_lifecycle_policy.dart';
+import '../widgets/dbHelper.dart';
+import '../widgets/order_status_chip.dart';
 
 class OrderProcessingScreen extends StatefulWidget {
   @override
@@ -21,48 +25,63 @@ class _OrderProcessingScreenState extends State<OrderProcessingScreen> {
   List<Product> _products = [];
   Map<int, int> _itemQuantities = {};
   bool _showOrderList = true;
+  Timer? _refreshTimer;
 
   @override
   void initState() {
     super.initState();
     _fetchOrders();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _fetchOrders();
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _fetchOrders() async {
-    SharedPreferences pref = await SharedPreferences.getInstance();
-    int? orderCount = pref.getInt('numberOfOrders');
-    _orders = await _dbHelper.getUnprocessedOrders(orderCount!);
-    
-    _fetchOrdersData();
+    if (OrderLifecyclePolicy.usesKitchenFlow) {
+      await OrderLifecycleService.instance.tick();
+    }
+    _orders = await _dbHelper.getKitchenOrdersInShift();
+    await _fetchOrdersData();
   }
 
   Future<void> _fetchOrdersData() async {
-    var orders = _orders;
-    Map<int, int> itemQuantities = {};
+    final orders = _orders;
+    final orderItems = <OrderItem>[];
+    final products = <Product>[];
+    final itemQuantities = <int, int>{};
 
-    for (var order in orders) {
-      var items = await _dbHelper.getOrderItems(order.id!);
+    final processingOrders =
+        orders.where((o) => o.status == OrderStatus.processing);
 
-      _orderItems.addAll(items);
-      for (var item in items) {
-        if (itemQuantities.containsKey(item.productId)) {
-          itemQuantities[item.productId] =
-              itemQuantities[item.productId]! + item.quantity!;
-        } else {
-          itemQuantities[item.productId] = item.quantity!;
-        }
+    for (final order in orders) {
+      final items = await _dbHelper.getOrderItems(order.id!);
+      orderItems.addAll(items);
+    }
+
+    for (final order in processingOrders) {
+      final items = orderItems.where((item) => item.orderId == order.id);
+      for (final item in items) {
+        itemQuantities[item.productId] =
+            (itemQuantities[item.productId] ?? 0) + item.quantity;
       }
     }
 
-    for (var productId in itemQuantities.keys) {
-      var product = await _dbHelper.getProduct(productId);
-      _products.add(product!);
+    for (final productId in itemQuantities.keys) {
+      final product = await _dbHelper.getProduct(productId);
+      if (product != null) products.add(product);
     }
 
+    if (!mounted) return;
     setState(() {
       _orders = orders;
-      _orderItems = _orderItems;
-      _products = _products;
+      _orderItems = orderItems;
+      _products = products;
       _itemQuantities = itemQuantities;
     });
   }
@@ -89,50 +108,41 @@ class _OrderProcessingScreenState extends State<OrderProcessingScreen> {
     return productList?.where((id) => id == productId).length ?? 0;
   }
 
-  // void _updateOrderStatus() async {
-  //   for (var order in _orders) {
-  //     order.isProcessed = true;
-  //     await _dbHelper.updateOrderStatus(order);
-  //   }
-  //   setState(() {
-  //     _orders = [];
-  //     _orderItems = [];
-  //     _products = [];
-  //     _itemQuantities = {};
-  //   });
-
-  //   _fetchOrders();
-  // }
-
-  Future<void> _updateOrderStatus(int orderId) async {
-    var order = _orders.firstWhere((item) => item.id == orderId);
-    order.isProcessed = true;
-    await _dbHelper.updateOrderStatus(order);
-    
-    setState(() {
-      _orders.removeWhere((item) => item.id == order.id);
-      _orderItems = [];
-      _products = [];
-      _itemQuantities = {};
-    });
-
-    _fetchOrdersData();
+  String _formatRemaining(Duration? remaining) {
+    if (remaining == null) return '';
+    if (remaining <= Duration.zero) return 'Finishing…';
+    final minutes = remaining.inMinutes;
+    final seconds = remaining.inSeconds % 60;
+    return '${minutes}m ${seconds.toString().padLeft(2, '0')}s left';
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!OrderLifecyclePolicy.usesKitchenFlow) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Kitchen Queue')),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Kitchen queue is available with a subscription on Primary or Secondary mode.',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Order Processing'),
+        title: const Text('Kitchen Queue'),
       ),
       body: _showOrderList ? _buildOrderList() : _buildItemList(),
       floatingActionButton: FloatingActionButton(
         heroTag: 'fab_order_processing',
-        onPressed: () {
-          _fetchOrders();
-        },
+        onPressed: _fetchOrders,
+        tooltip: 'Refresh',
         child: const Icon(Icons.refresh),
-        tooltip: 'Refresh Orders',
       ),
       bottomNavigationBar: Container(
         padding: const EdgeInsets.all(12),
@@ -150,11 +160,7 @@ class _OrderProcessingScreenState extends State<OrderProcessingScreen> {
           children: [
             Expanded(
               child: ElevatedButton(
-                onPressed: () {
-                  setState(() {
-                    _showOrderList = true;
-                  });
-                },
+                onPressed: () => setState(() => _showOrderList = true),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _showOrderList
                       ? AppColors.primary
@@ -173,11 +179,7 @@ class _OrderProcessingScreenState extends State<OrderProcessingScreen> {
             const SizedBox(width: 8),
             Expanded(
               child: ElevatedButton(
-                onPressed: () {
-                  setState(() {
-                    _showOrderList = false;
-                  });
-                },
+                onPressed: () => setState(() => _showOrderList = false),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: !_showOrderList
                       ? AppColors.primary
@@ -190,7 +192,7 @@ class _OrderProcessingScreenState extends State<OrderProcessingScreen> {
                     borderRadius: BorderRadius.circular(16),
                   ),
                 ),
-                child: const Text('Order Items'),
+                child: const Text('Prep totals'),
               ),
             ),
           ],
@@ -208,91 +210,51 @@ class _OrderProcessingScreenState extends State<OrderProcessingScreen> {
             itemBuilder: (context, index) {
               final order = _orders[index];
               final orderItems = _getOrderItems(order.id!);
-              return Dismissible(
-                key: Key(order.id.toString()),
-                direction: DismissDirection.endToStart,
-                background: Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  decoration: BoxDecoration(
-                    color: context.extras.success.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  alignment: Alignment.centerRight,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Icon(
-                    Icons.done,
-                    color: context.extras.success,
-                    size: 24,
-                  ),
-                ),
-                confirmDismiss: (direction) async {
-                  return await showDialog(
-                    context: context,
-                    builder: (context) {
-                      return AlertDialog(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                        title: const Text('Complete Order'),
-                        content: const Text('Are you sure you want to mark this order as completed?'),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.of(context).pop(false),
-                            child: const Text('Cancel'),
-                          ),
-                          TextButton(
-                            onPressed: () => Navigator.of(context).pop(true),
-                            style: TextButton.styleFrom(
-                              foregroundColor: context.extras.success,
-                            ),
-                            child: const Text('Complete'),
-                          ),
-                        ],
-                      );
-                    },
-                  );
-                },
-                onDismissed: (direction) {
-                  _updateOrderStatus(order.id!);
-                },
-                child: Card(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
+              return Card(
+                margin: const EdgeInsets.only(bottom: 12),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
                               'Order #${order.orderNumber}',
-                              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w800),
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: AppColors.primary.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                'Rs. ${order.totalPrice.toStringAsFixed(0)}',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.primary,
-                                ),
-                              ),
-                            ),
-                          ],
+                          ),
+                          OrderStatusChip(status: order.status),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Rs. ${order.totalPrice.toStringAsFixed(0)}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
                         ),
+                      ),
+                      if (order.status == OrderStatus.processing) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          _formatRemaining(order.processingTimeRemaining),
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: context.colorScheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ],
+                      if (orderItems.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Text(
                           'Items in order:',
                           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                                fontWeight: FontWeight.w700,
+                              ),
                         ),
                         const SizedBox(height: 6),
                         ...orderItems.map((item) {
@@ -310,55 +272,17 @@ class _OrderProcessingScreenState extends State<OrderProcessingScreen> {
                               ],
                             ),
                           );
-                        }).toList(),
-                        if (orderItems.any((item) => _getProductById(item.productId).isDeal)) ...[
-                          const SizedBox(height: 6),
-                          Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: AppColors.primary.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: AppColors.primary.withValues(alpha: 0.18),
+                        }),
+                      ] else if (order.status == OrderStatus.queued) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'Waiting for a processing slot…',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: context.colorScheme.onSurfaceVariant,
                               ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Deal includes:',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.primary,
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                ...orderItems.where((item) => _getProductById(item.productId).isDeal).map((item) {
-                                  final product = _getProductById(item.productId);
-                                  return Padding(
-                                    padding: const EdgeInsets.only(left: 8),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        ...product.productList?.toSet().map((id) {
-                                          final dealItem = _products.firstWhere((p) => p.id == id);
-                                          return Text(
-                                            '• ${_getItemQuantity(product.productList, id)}x ${dealItem.name}',
-                                            style: TextStyle(
-                                              color: context.colorScheme.onSurface,
-                                            ),
-                                          );
-                                        }).toList() ?? [],
-                                      ],
-                                    ),
-                                  );
-                                }).toList(),
-                              ],
-                            ),
-                          ),
-                        ],
+                        ),
                       ],
-                    ),
+                    ],
                   ),
                 ),
               );
@@ -373,18 +297,17 @@ class _OrderProcessingScreenState extends State<OrderProcessingScreen> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
             itemCount: _itemQuantities.keys.length,
             itemBuilder: (context, index) {
-              final product = _getProductById(_itemQuantities.keys.elementAt(index));
+              final productId = _itemQuantities.keys.elementAt(index);
+              final product = _getProductById(productId);
               final quantity = _itemQuantities[product.id];
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
                 child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   leading: CircleAvatar(
                     backgroundColor: AppColors.primary.withValues(alpha: 0.12),
-                    child: Icon(
-                      Icons.inventory,
-                      color: AppColors.primary,
-                    ),
+                    child: const Icon(Icons.inventory, color: AppColors.primary),
                   ),
                   title: Text(
                     product.name,
@@ -393,19 +316,17 @@ class _OrderProcessingScreenState extends State<OrderProcessingScreen> {
                         .titleMedium
                         ?.copyWith(fontWeight: FontWeight.w800),
                   ),
-                  subtitle: Text(
-                    'Total quantity needed',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+                  subtitle: const Text('Across processing orders'),
                   trailing: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
                       color: AppColors.primary.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
                       '$quantity',
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         color: AppColors.primary,
                         fontSize: 16,
@@ -440,13 +361,13 @@ class _OrderProcessingScreenState extends State<OrderProcessingScreen> {
             ),
             const SizedBox(height: 14),
             Text(
-              'No Orders to Process',
+              'Kitchen queue is clear',
               style: Theme.of(context).textTheme.titleLarge,
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             Text(
-              'All orders have been processed or no new orders available',
+              'Queued and processing orders for this shift appear here.',
               style: Theme.of(context).textTheme.bodySmall,
               textAlign: TextAlign.center,
             ),
@@ -478,13 +399,13 @@ class _OrderProcessingScreenState extends State<OrderProcessingScreen> {
             ),
             const SizedBox(height: 14),
             Text(
-              'No Items to Process',
+              'No prep totals yet',
               style: Theme.of(context).textTheme.titleLarge,
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             Text(
-              'No order items available for processing',
+              'Item totals appear while orders are in processing.',
               style: Theme.of(context).textTheme.bodySmall,
               textAlign: TextAlign.center,
             ),

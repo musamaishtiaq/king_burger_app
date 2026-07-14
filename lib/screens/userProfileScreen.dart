@@ -1,6 +1,15 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-
+import '../models/device/app_mode.dart';
+import '../screens/launch/app_launch_screen.dart';
+import '../screens/launch/mode_selection_screen.dart';
+import '../screens/auth/login_screen.dart';
+import '../screens/primary/subscription_manage_screen.dart';
+import '../services/app_mode_service.dart';
+import '../services/app_subscription_service.dart';
+import '../services/auth_service.dart';
+import '../services/auth_session_service.dart';
 import '../utils/app_colors.dart';
 import '../utils/app_theme_extensions.dart';
 import '../utils/layout_breakpoints.dart';
@@ -14,6 +23,7 @@ class UserProfileScreen extends StatefulWidget {
 
 class _UserProfileScreenState extends State<UserProfileScreen> {
   String _appVersion = '';
+  bool _devSimulateSubscription = false;
 
   static const List<String> _freeFeatures = [
     'Reporting access for the last 30 days only',
@@ -24,17 +34,46 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   ];
 
   static const List<String> _subscriptionFeatures = [
+    'Multi-device cloud sync (Primary, Secondary, Display)',
+    'Device and usage billing managed on server',
+    'Monthly subscription periods with billing history',
     'Reporting access for the last 1 year',
     'Reporting sent to your email',
     'Business analysis report included',
     'Database backups included',
-    'Import & export menu when switching to a new mobile app (coming soon)',
   ];
 
   @override
   void initState() {
     super.initState();
     _loadAppVersion();
+    _loadDeveloperSettings();
+    AppSubscriptionService.instance.addListener(_onSubscriptionChanged);
+    AppModeService.instance.addListener(_onModeChanged);
+  }
+
+  @override
+  void dispose() {
+    AppSubscriptionService.instance.removeListener(_onSubscriptionChanged);
+    AppModeService.instance.removeListener(_onModeChanged);
+    super.dispose();
+  }
+
+  void _onSubscriptionChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  void _onModeChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  Future<void> _loadDeveloperSettings() async {
+    final enabled =
+        await AppSubscriptionService.instance.devSimulateSubscriptionEnabled();
+    if (!mounted) return;
+    setState(() => _devSimulateSubscription = enabled);
   }
 
   Future<void> _loadAppVersion() async {
@@ -43,8 +82,72 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     setState(() => _appVersion = packageInfo.version);
   }
 
+  Future<void> _toggleDevSubscription(bool enabled) async {
+    await AppSubscriptionService.instance.setDevSimulateSubscription(enabled);
+    if (!mounted) return;
+    setState(() => _devSimulateSubscription = enabled);
+    AppLaunchController.instance.requestRestart();
+  }
+
+  Future<void> _openDeviceModeSelection() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ModeSelectionScreen(
+          onModeSelected: () {
+            Navigator.pop(context);
+            AppLaunchController.instance.requestRestart();
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPrimarySignIn() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LoginScreen(
+          onAuthenticated: () {
+            Navigator.pop(context);
+            AppLaunchController.instance.requestRestart();
+          },
+        ),
+      ),
+    );
+  }
+
+  String _modeSubtitle(AppModeService modeService) {
+    if (!modeService.isConfigured) return 'Not configured yet';
+    final lines = <String>['Device ID: ${modeService.deviceUuid}'];
+    switch (modeService.appMode) {
+      case AppMode.secondary:
+        if (modeService.isSecondaryPaired) {
+          lines.add('Paired: ${modeService.secondaryPairingRefKey}');
+        } else {
+          lines.add('Not paired to a secondary account');
+        }
+      case AppMode.display:
+        if (modeService.pairedLcdLocalId != null) {
+          lines.add('LCD paired');
+        } else {
+          lines.add('LCD not paired');
+        }
+      case AppMode.primary:
+        if (!AuthSessionService.instance.hasOwnerSession) {
+          lines.add('Sign in or register required');
+        }
+      case AppMode.none:
+        break;
+    }
+    return lines.join('\n');
+  }
+
   @override
   Widget build(BuildContext context) {
+    final subscription = AppSubscriptionService.instance;
+    final modeService = AppModeService.instance;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Profile'),
@@ -81,8 +184,116 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                 icon: Icons.workspace_premium_outlined,
                 accentColor: AppColors.primary,
                 features: _subscriptionFeatures,
-                showComingSoon: true,
+                showComingSoon: false,
               ),
+              const SizedBox(height: 24),
+              Text(
+                'Device mode',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.devices_outlined),
+                  title: Text(
+                    modeService.isConfigured
+                        ? modeService.appMode.label
+                        : 'Not configured',
+                  ),
+                  subtitle: Text(
+                    modeService.isConfigured
+                        ? _modeSubtitle(modeService)
+                        : 'Choose Primary, Secondary, or Display for this device.',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _openDeviceModeSelection,
+                ),
+              ),
+              if (modeService.appMode == AppMode.primary &&
+                  !AuthSessionService.instance.hasOwnerSession) ...[
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: _openPrimarySignIn,
+                  icon: const Icon(Icons.login),
+                  label: const Text('Sign in or register'),
+                ),
+              ],
+              if (AuthSessionService.instance.hasOwnerSession) ...[
+                const SizedBox(height: 24),
+                Text(
+                  'Cloud account',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.cloud_done_outlined),
+                    title: Text(
+                      subscription.shopName ?? 'Signed in',
+                    ),
+                    subtitle: const Text('Shop owner account'),
+                    trailing: TextButton(
+                      onPressed: () async {
+                        await AuthService.instance.logout();
+                        if (!context.mounted) return;
+                        AppLaunchController.instance.requestRestart();
+                      },
+                      child: const Text('Sign out'),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Subscription & billing',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.payments_outlined),
+                    title: const Text('Manage subscription'),
+                    subtitle: Text(
+                      subscription.usageBillingModel?.label ??
+                          'View devices, usage, and charges',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const SubscriptionManageScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+              if (kDebugMode) ...[
+                const SizedBox(height: 24),
+                Text(
+                  'Developer',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                Card(
+                  child: SwitchListTile(
+                    title: const Text('Simulate subscription'),
+                    subtitle: const Text(
+                      'Test multi-device mode selection without billing.',
+                    ),
+                    value: _devSimulateSubscription,
+                    onChanged: _toggleDevSubscription,
+                  ),
+                ),
+              ],
               if (_appVersion.isNotEmpty) ...[
                 const SizedBox(height: 24),
                 Center(

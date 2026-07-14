@@ -14,13 +14,18 @@ import '../widgets/dbHelper.dart';
 const String _prefCatalogSeedVersion = 'catalogSeedVersion';
 const String _catalogAssetPath = 'assets/seed/catalog.json';
 
+/// Demo catalog from assets/seed/catalog.json — off by default; menu comes from API.
 class CatalogSeedService {
   CatalogSeedService._();
   static final CatalogSeedService instance = CatalogSeedService._();
 
+  /// When false, fresh installs start with an empty menu until cloud sync.
+  static const bool seedOnFirstLaunch = false;
+
   final DbHelper _db = DbHelper();
 
   Future<void> seedIfNeeded() async {
+    if (!seedOnFirstLaunch) return;
     final db = await _db.database;
     final count =
         Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM categories')) ??

@@ -3,6 +3,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/category.dart';
 import '../models/product.dart';
+import '../services/catalog_service.dart';
+import '../services/menu_sync_service.dart';
+import '../services/shop_hub_service.dart';
 import '../widgets/add_new_fab.dart';
 import '../widgets/dbHelper.dart';
 import '../screens/addProductScreen.dart';
@@ -15,6 +18,17 @@ import '../utils/main_tab_index.dart';
 import '../utils/local_image.dart';
 
 class ProductListScreen extends StatefulWidget {
+  const ProductListScreen({
+    super.key,
+    this.readOnly = false,
+    this.showAppBar = true,
+  });
+
+  final bool readOnly;
+
+  /// When false, only body content is shown (parent shell owns the app bar).
+  final bool showAppBar;
+
   @override
   _ProductListScreenState createState() => _ProductListScreenState();
 }
@@ -36,6 +50,8 @@ class _ProductListScreenState extends State<ProductListScreen> {
   void initState() {
     super.initState();
     mainTabIndex.addListener(_onProductsTabVisible);
+    MenuSyncService.instance.addListener(_onMenuChanged);
+    ShopHubService.instance.addListener(_onMenuChanged);
     _fetchDelete();
     _fetchCategories();
     _fetchProducts();
@@ -44,7 +60,15 @@ class _ProductListScreenState extends State<ProductListScreen> {
   @override
   void dispose() {
     mainTabIndex.removeListener(_onProductsTabVisible);
+    MenuSyncService.instance.removeListener(_onMenuChanged);
+    ShopHubService.instance.removeListener(_onMenuChanged);
     super.dispose();
+  }
+
+  void _onMenuChanged() {
+    if (!mounted) return;
+    _fetchCategories();
+    _fetchProducts();
   }
 
   Future<void> _fetchDelete() async {
@@ -81,12 +105,12 @@ class _ProductListScreenState extends State<ProductListScreen> {
   }
 
   Future<void> _deleteProduct(int id) async {
-    await _dbHelper.deleteProduct(id);
+    await CatalogService.instance.deleteProduct(id);
     await _fetchProducts();
   }
 
   Future<void> _toggleProductVisible(Product product) async {
-    await _dbHelper.updateProduct(
+    await CatalogService.instance.updateProduct(
       product.copyWith(isVisible: !product.isVisible),
     );
     _fetchProducts();
@@ -111,22 +135,25 @@ class _ProductListScreenState extends State<ProductListScreen> {
     final filteredProducts = filtered.toList();
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Products'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.category),
-            tooltip: 'Categories',
-            onPressed: () async {
-              await Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => CategoryListScreen()),
-              );
-              if (mounted) await _refreshProducts();
-            },
-          ),
-        ],
-      ),
+      appBar: widget.showAppBar
+          ? AppBar(
+              title: Text(widget.readOnly ? 'Menu' : 'Products'),
+              actions: [
+                if (!widget.readOnly)
+                  IconButton(
+                    icon: const Icon(Icons.category),
+                    tooltip: 'Categories',
+                    onPressed: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => CategoryListScreen()),
+                      );
+                      if (mounted) await _refreshProducts();
+                    },
+                  ),
+              ],
+            )
+          : null,
       body: RefreshIndicator(
         onRefresh: _refreshProducts,
         child: Align(
@@ -190,10 +217,12 @@ class _ProductListScreenState extends State<ProductListScreen> {
                           itemCount: filteredProducts.length,
                           itemBuilder: (context, index) {
                             final product = filteredProducts[index];
-                            return _wrapDismissible(
-                              product,
-                              _buildProductCard(product),
-                            );
+                            return widget.readOnly
+                                ? _buildProductCard(product)
+                                : _wrapDismissible(
+                                    product,
+                                    _buildProductCard(product),
+                                  );
                           },
                         ),
                 ),
@@ -202,23 +231,25 @@ class _ProductListScreenState extends State<ProductListScreen> {
           ),
         ),
       ),
-      floatingActionButton: AddNewFab(
-        heroTag: 'fab_product_list',
-        onPressed: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) =>
-                  AddProductScreen(onSave: _fetchProducts),
+      floatingActionButton: widget.readOnly
+          ? null
+          : AddNewFab(
+              heroTag: 'fab_product_list',
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        AddProductScreen(onSave: _fetchProducts),
+                  ),
+                );
+              },
             ),
-          );
-        },
-      ),
     );
   }
 
   Widget _wrapDismissible(Product product, Widget child) {
-    if (!_canDelete) return child;
+    if (widget.readOnly || !_canDelete) return child;
     return Dismissible(
       key: ValueKey('prod_${product.id}'),
       direction: DismissDirection.endToStart,
@@ -333,17 +364,19 @@ class _ProductListScreenState extends State<ProductListScreen> {
               margin: EdgeInsets.zero,
               clipBehavior: Clip.antiAlias,
               child: InkWell(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => AddProductScreen(
-                        product: product,
-                        onSave: _fetchProducts,
-                      ),
-                    ),
-                  );
-                },
+                onTap: widget.readOnly
+                    ? null
+                    : () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => AddProductScreen(
+                              product: product,
+                              onSave: _fetchProducts,
+                            ),
+                          ),
+                        );
+                      },
                 borderRadius: BorderRadius.circular(14),
                 child: Padding(
                   padding: const EdgeInsets.all(8),
@@ -363,37 +396,38 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                 fit: BoxFit.cover,
                               ),
                             ),
-                            Positioned(
-                              top: 2,
-                              right: 2,
-                              child: Material(
-                                color: context.colorScheme.surface.withValues(
-                                  alpha: 0.92,
-                                ),
-                                shape: const CircleBorder(),
-                                clipBehavior: Clip.antiAlias,
-                                child: IconButton(
-                                  tooltip: product.isVisible
-                                      ? 'Hide from catalog'
-                                      : 'Show in catalog',
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(
-                                    minWidth: 36,
-                                    minHeight: 36,
+                            if (!widget.readOnly)
+                              Positioned(
+                                top: 2,
+                                right: 2,
+                                child: Material(
+                                  color: context.colorScheme.surface.withValues(
+                                    alpha: 0.92,
                                   ),
-                                  iconSize: 20,
-                                  onPressed: () => _toggleProductVisible(product),
-                                  icon: Icon(
-                                    product.isVisible
-                                        ? Icons.visibility
-                                        : Icons.visibility_off,
-                                    color: product.isVisible
-                                        ? AppColors.primary
-                                        : context.colorScheme.onSurfaceVariant,
+                                  shape: const CircleBorder(),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: IconButton(
+                                    tooltip: product.isVisible
+                                        ? 'Hide from catalog'
+                                        : 'Show in catalog',
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 36,
+                                      minHeight: 36,
+                                    ),
+                                    iconSize: 20,
+                                    onPressed: () => _toggleProductVisible(product),
+                                    icon: Icon(
+                                      product.isVisible
+                                          ? Icons.visibility
+                                          : Icons.visibility_off,
+                                      color: product.isVisible
+                                          ? AppColors.primary
+                                          : context.colorScheme.onSurfaceVariant,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
                           ],
                         ),
                       ),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../models/category.dart';
 import '../utils/local_image.dart';
+import '../services/catalog_service.dart';
 import '../widgets/dbHelper.dart';
 
 class AddCategoryScreen extends StatefulWidget {
@@ -46,15 +47,21 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
       _formKey.currentState!.save();
       if (widget.category == null) {
         final category = Category(name: _name);
-        final id = await _dbHelper.insertCategory(category);
+        final id = await CatalogService.instance.createCategory(category);
         if (!_clearImage && _pickedImagePath != null) {
           final stored = await _dbHelper.storeEntityImage(
             _pickedImagePath!,
             'categories',
             id,
           );
-          await _dbHelper.updateCategory(
-            Category(id: id, name: _name, imagePath: stored),
+          final saved = await _dbHelper.getCategory(id);
+          await CatalogService.instance.updateCategory(
+            Category(
+              id: id,
+              serverId: saved?.serverId,
+              name: _name,
+              imagePath: stored,
+            ),
           );
         }
       } else {
@@ -70,11 +77,12 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
         }
         final category = Category(
           id: widget.category!.id,
+          serverId: widget.category!.serverId,
           name: _name,
           imagePath: imagePath,
           isVisible: widget.category!.isVisible,
         );
-        await _dbHelper.updateCategory(category);
+        await CatalogService.instance.updateCategory(category);
       }
       widget.onSave();
       Navigator.pop(context);

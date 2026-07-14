@@ -10,13 +10,19 @@ import '../models/order.dart';
 import '../models/orderItem.dart';
 import '../models/product.dart';
 import '../models/category.dart';
-import '../widgets/dbHelper.dart';
+import '../services/app_mode_service.dart';
+import '../models/device/app_mode.dart';
 import '../utils/app_colors.dart';
 import '../utils/app_prefs.dart';
 import '../utils/app_theme_extensions.dart';
 import '../utils/layout_breakpoints.dart';
 import '../utils/local_image.dart';
+import '../utils/order_lifecycle_policy.dart';
+import '../models/sync/sync_status.dart';
+import '../services/order_lifecycle_service.dart';
+import '../services/sync_manager.dart';
 import '../utils/receipt_section_raster.dart';
+import '../widgets/dbHelper.dart';
 import '../widgets/category_picker_tile.dart';
 
 /// Fixed 80mm (~3") thermal paper; slip column layout assumes this width.
@@ -146,7 +152,13 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
 
   Future<void> _fetchCategories() async {
     if (widget.order == null) {
-      _orderNumber = await _dbHelper.getNextOrderNo();
+      final letterOverride =
+          AppModeService.instance.appMode == AppMode.secondary
+              ? AppModeService.instance.secondaryIdentifierLetter
+              : null;
+      _orderNumber = await _dbHelper.getNextOrderNo(
+        appLetterOverride: letterOverride,
+      );
     }
     final cats = await _dbHelper.getVisibleCategories();
     setState(
@@ -188,7 +200,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
     int cnt = 0;
     for (var e in items) {
       price += e.price * e.quantity;
-      cnt += e.quantity;
+      cnt += e.quantity as int;
     }
     setState(() {
       _orderItems = items;
@@ -319,14 +331,22 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
               : null) ??
           DateTime.now();
       final dateTimeStr = Order.formatStoredDateTime(parsed);
+      final initialStatus = OrderLifecyclePolicy.initialStatusForNewOrder();
       final newOrder = Order(
         orderNumber: _orderNumber,
         customerDetails: _customerDetails,
         dateTime: dateTimeStr,
         dateTimeEpoch: parsed.millisecondsSinceEpoch,
         totalPrice: _totalPrice,
-        isProcessed: true,
+        isProcessed: OrderLifecyclePolicy.isProcessedForNewOrder,
         isCashOnDelivery: _isCashOnDelivery,
+        status: initialStatus,
+        clientRequestId: SyncManager.instance.canSync
+            ? AppModeService.generateUuidV4()
+            : null,
+        syncStatus: SyncManager.instance.canSync
+            ? EntitySyncStatus.pending
+            : EntitySyncStatus.synced,
       );
 
       if (widget.order == null) {
@@ -343,9 +363,25 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
           }
           return;
         }
-        await _dbHelper.insertOrder(newOrder, _orderItems);
+        final orderId = await _dbHelper.insertOrder(newOrder, _orderItems);
+        if (OrderLifecyclePolicy.usesKitchenFlow) {
+          await OrderLifecycleService.instance.onOrderCreated(orderId);
+        }
+        final syncResult = await SyncManager.instance.syncNewOrder(orderId);
+        if (mounted &&
+            syncResult.outcome == OrderSyncOutcome.failed &&
+            syncResult.userMessage.isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(syncResult.userMessage)),
+          );
+        }
       } else {
         newOrder.id = widget.order!.id;
+        newOrder.status = widget.order!.status;
+        newOrder.isProcessed = widget.order!.isProcessed;
+        newOrder.processingStartedAtMs = widget.order!.processingStartedAtMs;
+        newOrder.processingEndsAtMs = widget.order!.processingEndsAtMs;
+        newOrder.readyAtMs = widget.order!.readyAtMs;
         await _dbHelper.updateOrder(newOrder, _orderItems);
       }
 
@@ -445,21 +481,30 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
   }
 
   Widget _buildSplitOrderBody(List<Product> filteredProducts) {
+    final scheme = Theme.of(context).colorScheme;
+    final extras = context.extras;
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
           flex: 3,
-          child: _buildItemsTab(filteredProducts, inSplitPanel: true),
+          child: ColoredBox(
+            color: scheme.surface,
+            child: _buildItemsTab(filteredProducts, inSplitPanel: true),
+          ),
         ),
         VerticalDivider(
           width: 1,
-          thickness: 0.5,
-          color: Theme.of(context).dividerColor,
+          thickness: 1,
+          color: scheme.outlineVariant.withValues(alpha: 0.6),
         ),
         Expanded(
           flex: 1,
-          child: _buildBillTab(inSplitPanel: true),
+          child: ColoredBox(
+            color: extras.panelFill,
+            child: _buildBillTab(inSplitPanel: true),
+          ),
         ),
       ],
     );
@@ -518,7 +563,18 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
   Widget _buildItemsTab(List<Product> filteredProducts, {bool inSplitPanel = false}) {
     final hPad = inSplitPanel ? 12.0 : horizontalScreenPadding(context);
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (inSplitPanel)
+          Padding(
+            padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 0),
+            child: Text(
+              'Menu',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+          ),
         SizedBox(
           height: categoryPickerListHeight,
           child: ListView.builder(
@@ -592,31 +648,51 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Expanded(
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
-                                child: LocalOrAssetImage(
-                                  path: product.imagePath,
-                                  fallbackPath: _categoryImagePath(
-                                    product.categoryId,
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () => _addProduct(product),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Expanded(
+                                        child: ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          child: LocalOrAssetImage(
+                                            path: product.imagePath,
+                                            fallbackPath: _categoryImagePath(
+                                              product.categoryId,
+                                            ),
+                                            entity: LocalImageEntity.product,
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        product.name,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                      ),
+                                      Text(
+                                        'Rs. ${product.price.toStringAsFixed(0)}',
+                                        style: TextStyle(
+                                          color: AppColors.primary,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  entity: LocalImageEntity.product,
-                                  fit: BoxFit.cover,
                                 ),
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              product.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.w800),
-                            ),
-                            Text(
-                              'Rs. ${product.price.toStringAsFixed(0)}',
-                              style: TextStyle(
-                                color: AppColors.primary,
-                                fontWeight: FontWeight.w700,
                               ),
                             ),
                             const SizedBox(height: 4),

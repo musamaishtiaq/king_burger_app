@@ -1,5 +1,6 @@
 class Product {
   int? id;
+  String? serverId;
   String name;
   int categoryId;
   double price;
@@ -11,6 +12,7 @@ class Product {
 
   Product({
     this.id,
+    this.serverId,
     required this.name,
     required this.categoryId,
     required this.price,
@@ -23,6 +25,7 @@ class Product {
 
   Product copyWith({
     int? id,
+    String? serverId,
     String? name,
     int? categoryId,
     double? price,
@@ -34,6 +37,7 @@ class Product {
   }) {
     return Product(
       id: id ?? this.id,
+      serverId: serverId ?? this.serverId,
       name: name ?? this.name,
       categoryId: categoryId ?? this.categoryId,
       price: price ?? this.price,
@@ -48,6 +52,7 @@ class Product {
   Map<String, dynamic> toMap() {
     return {
       'id': id,
+      'server_id': serverId,
       'name': name,
       'categoryId': categoryId,
       'price': price,
@@ -63,6 +68,7 @@ class Product {
     final vis = map['isVisible'];
     return Product(
       id: map['id'],
+      serverId: map['server_id'] as String?,
       name: map['name'],
       categoryId: map['categoryId'],
       price: map['price'],

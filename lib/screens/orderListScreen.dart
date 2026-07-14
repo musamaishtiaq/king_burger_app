@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/device/app_mode.dart';
 import '../models/order.dart';
 import '../models/orderItem.dart';
 import '../models/product.dart';
@@ -15,8 +16,21 @@ import '../utils/app_colors.dart';
 import '../utils/app_theme_extensions.dart';
 import '../utils/layout_breakpoints.dart';
 import '../utils/main_tab_index.dart';
+import '../utils/order_lifecycle_policy.dart';
+import '../screens/orders/ready_orders_screen.dart';
+import '../screens/orderProcessingScreen.dart';
+import '../screens/primary/management/lcd_devices_screen.dart';
+import '../screens/primary/management/secondary_accounts_screen.dart';
+import '../services/app_mode_service.dart';
+import '../utils/subscription_features.dart';
+import '../widgets/order_status_chip.dart';
 
 class OrderListScreen extends StatefulWidget {
+  const OrderListScreen({super.key, this.showAppBar = true});
+
+  /// When false, only body content is shown (parent shell owns the app bar).
+  final bool showAppBar;
+
   @override
   _OrderListScreenState createState() => _OrderListScreenState();
 }
@@ -64,7 +78,7 @@ class _OrderListScreenState extends State<OrderListScreen> {
     }
     final products = await _dbHelper.getProducts();
     setState(() {
-      _orders = orders.reversed.toList();
+      _orders = orders;
       _products = products;
       _orderItems = _orderItems;
     });
@@ -88,13 +102,48 @@ class _OrderListScreenState extends State<OrderListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isSecondary = AppModeService.instance.appMode == AppMode.secondary;
+
     return Scaffold(
-      appBar: AppBar(
+      appBar: widget.showAppBar
+          ? AppBar(
         title: const Text('Orders'),
         actions: [
           PopupMenuButton<String>(
             onSelected: (value) async {
               switch (value) {
+                case 'lcd_devices':
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const LcdDevicesScreen(),
+                    ),
+                  );
+                  break;
+                case 'secondary_accounts':
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const SecondaryAccountsScreen(),
+                    ),
+                  );
+                  break;
+                case 'ready_orders':
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const ReadyOrdersScreen(),
+                    ),
+                  );
+                  break;
+                case 'kitchen_queue':
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => OrderProcessingScreen(),
+                    ),
+                  );
+                  break;
                 case 'settings':
                   Navigator.push(
                     context,
@@ -122,16 +171,62 @@ class _OrderListScreenState extends State<OrderListScreen> {
               }
             },
             itemBuilder: (context) => [
-              const PopupMenuItem(
-                value: 'settings',
-                child: Row(
-                  children: [
-                    Icon(Icons.settings),
-                    SizedBox(width: 8),
-                    Text('Settings'),
-                  ],
+              if (SubscriptionFeatures.canManageLcdDevices)
+                const PopupMenuItem(
+                  value: 'lcd_devices',
+                  child: Row(
+                    children: [
+                      Icon(Icons.tv_outlined),
+                      SizedBox(width: 8),
+                      Text('LCD Devices'),
+                    ],
+                  ),
                 ),
-              ),
+              if (SubscriptionFeatures.canManageSecondaryAccounts)
+                const PopupMenuItem(
+                  value: 'secondary_accounts',
+                  child: Row(
+                    children: [
+                      Icon(Icons.tablet_android_outlined),
+                      SizedBox(width: 8),
+                      Text('Secondary Accounts'),
+                    ],
+                  ),
+                ),
+              if (OrderLifecyclePolicy.usesKitchenFlow) ...[
+                const PopupMenuItem(
+                  value: 'ready_orders',
+                  child: Row(
+                    children: [
+                      Icon(Icons.check_circle_outline),
+                      SizedBox(width: 8),
+                      Text('Ready Orders'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'kitchen_queue',
+                  child: Row(
+                    children: [
+                      Icon(Icons.kitchen_outlined),
+                      SizedBox(width: 8),
+                      Text('Kitchen Queue'),
+                    ],
+                  ),
+                ),
+              ],
+              if (!isSecondary) ...[
+                const PopupMenuItem(
+                  value: 'settings',
+                  child: Row(
+                    children: [
+                      Icon(Icons.settings),
+                      SizedBox(width: 8),
+                      Text('Settings'),
+                    ],
+                  ),
+                ),
+              ],
               const PopupMenuItem(
                 value: 'printer',
                 child: Row(
@@ -142,30 +237,33 @@ class _OrderListScreenState extends State<OrderListScreen> {
                   ],
                 ),
               ),
-              const PopupMenuItem(
-                value: 'reporting',
-                child: Row(
-                  children: [
-                    Icon(Icons.analytics),
-                    SizedBox(width: 8),
-                    Text('Sales Reports'),
-                  ],
+              if (!isSecondary) ...[
+                const PopupMenuItem(
+                  value: 'reporting',
+                  child: Row(
+                    children: [
+                      Icon(Icons.analytics),
+                      SizedBox(width: 8),
+                      Text('Sales Reports'),
+                    ],
+                  ),
                 ),
-              ),
-              const PopupMenuItem(
-                value: 'backup',
-                child: Row(
-                  children: [
-                    Icon(Icons.backup),
-                    SizedBox(width: 8),
-                    Text('Backup & Restore'),
-                  ],
+                const PopupMenuItem(
+                  value: 'backup',
+                  child: Row(
+                    children: [
+                      Icon(Icons.backup),
+                      SizedBox(width: 8),
+                      Text('Backup & Restore'),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ],
-      ),
+      )
+          : null,
       body: RefreshIndicator(
         onRefresh: _refreshOrders,
         child: Align(
@@ -361,6 +459,11 @@ class _OrderListScreenState extends State<OrderListScreen> {
                                   _formatDateTime(order.dateTime),
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
+                                if (OrderLifecyclePolicy.usesKitchenFlow &&
+                                    !order.status.isTerminal) ...[
+                                  const SizedBox(height: 6),
+                                  OrderStatusChip(status: order.status),
+                                ],
                               ],
                             ),
                           ),
