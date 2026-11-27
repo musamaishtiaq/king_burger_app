@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/category.dart';
 import '../models/product.dart';
+import '../services/app_settings_service.dart';
 import '../services/catalog_service.dart';
 import '../services/menu_sync_service.dart';
 import '../services/shop_hub_service.dart';
@@ -11,6 +11,7 @@ import '../widgets/dbHelper.dart';
 import '../screens/addProductScreen.dart';
 import '../screens/categoryListScreen.dart';
 import '../utils/app_colors.dart';
+import '../utils/app_prefs.dart';
 import '../utils/app_theme_extensions.dart';
 import '../utils/layout_breakpoints.dart';
 import '../widgets/category_picker_tile.dart';
@@ -72,10 +73,13 @@ class _ProductListScreenState extends State<ProductListScreen> {
   }
 
   Future<void> _fetchDelete() async {
-    final prefs = await SharedPreferences.getInstance();
+    final canDelete = await AppSettingsService.instance.getBool(
+      AppPrefs.enableDelete,
+      defaultValue: false,
+    );
     if (!mounted) return;
     setState(() {
-      _canDelete = prefs.getBool('enableDelete') ?? false;
+      _canDelete = canDelete;
     });
   }
 
@@ -83,7 +87,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
     final cats = await _dbHelper.getVisibleCategories();
     if (!mounted) return;
     setState(() {
-      _categories = cats.reversed.toList();
+      _categories = cats;
       if (_selectedCategoryId != null &&
           !_categories.any((c) => c.id == _selectedCategoryId)) {
         _selectedCategoryId = null;
@@ -93,6 +97,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
 
   Future<void> _fetchProducts() async {
     final products = await _dbHelper.getProductsInVisibleCategories();
+    if (!mounted) return;
     setState(() {
       _products = products;
     });
@@ -114,6 +119,37 @@ class _ProductListScreenState extends State<ProductListScreen> {
       product.copyWith(isVisible: !product.isVisible),
     );
     _fetchProducts();
+  }
+
+  bool get _canReorderProducts =>
+      !widget.readOnly && _selectedCategoryId != null;
+
+  Future<void> _onReorderProducts(
+    List<Product> filtered,
+    int oldIndex,
+    int newIndex,
+  ) async {
+    if (!_canReorderProducts) return;
+    setState(() {
+      if (newIndex > oldIndex) newIndex -= 1;
+      final item = filtered.removeAt(oldIndex);
+      filtered.insert(newIndex, item);
+      // Keep master list in sync for the selected category slice.
+      _products = [
+        ..._products.where((p) => p.categoryId != _selectedCategoryId),
+        ...filtered,
+      ];
+    });
+    try {
+      await CatalogService.instance.reorderProducts(filtered);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save order: $e')),
+        );
+        await _fetchProducts();
+      }
+    }
   }
 
   String? _categoryImagePath(int? categoryId) {
@@ -195,36 +231,78 @@ class _ProductListScreenState extends State<ProductListScreen> {
                   ),
                 ),
                 const Divider(height: 1, thickness: 0.5),
+                if (_canReorderProducts)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      horizontalScreenPadding(context),
+                      4,
+                      horizontalScreenPadding(context),
+                      0,
+                    ),
+                    child: Text(
+                      'Drag the handle to rearrange products in this category.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
                 Expanded(
                   child: filteredProducts.isEmpty
                       ? _buildEmptyState()
-                      : GridView.builder(
-                          padding: EdgeInsets.fromLTRB(
-                            horizontalScreenPadding(context),
-                            8,
-                            horizontalScreenPadding(context),
-                            rootTabBodyBottomScrollPadding(context),
-                          ),
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount:
-                                catalogGridCrossAxisCount(context),
-                            mainAxisSpacing: 8,
-                            crossAxisSpacing: 8,
-                            childAspectRatio:
-                                catalogGridChildAspectRatio(context),
-                          ),
-                          itemCount: filteredProducts.length,
-                          itemBuilder: (context, index) {
-                            final product = filteredProducts[index];
-                            return widget.readOnly
-                                ? _buildProductCard(product)
-                                : _wrapDismissible(
-                                    product,
-                                    _buildProductCard(product),
-                                  );
-                          },
-                        ),
+                      : _canReorderProducts
+                          ? ReorderableListView.builder(
+                              buildDefaultDragHandles: false,
+                              padding: EdgeInsets.fromLTRB(
+                                horizontalScreenPadding(context),
+                                8,
+                                horizontalScreenPadding(context),
+                                rootTabBodyBottomScrollPadding(context),
+                              ),
+                              itemCount: filteredProducts.length,
+                              onReorder: (oldIndex, newIndex) =>
+                                  _onReorderProducts(
+                                filteredProducts,
+                                oldIndex,
+                                newIndex,
+                              ),
+                              itemBuilder: (context, index) {
+                                final product = filteredProducts[index];
+                                final tile = _buildProductReorderTile(
+                                  product,
+                                  index,
+                                );
+                                return _wrapDismissible(
+                                  product,
+                                  tile,
+                                  keyed: true,
+                                );
+                              },
+                            )
+                          : GridView.builder(
+                              padding: EdgeInsets.fromLTRB(
+                                horizontalScreenPadding(context),
+                                8,
+                                horizontalScreenPadding(context),
+                                rootTabBodyBottomScrollPadding(context),
+                              ),
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount:
+                                    catalogGridCrossAxisCount(context),
+                                mainAxisSpacing: 8,
+                                crossAxisSpacing: 8,
+                                childAspectRatio:
+                                    catalogGridChildAspectRatio(context),
+                              ),
+                              itemCount: filteredProducts.length,
+                              itemBuilder: (context, index) {
+                                final product = filteredProducts[index];
+                                return widget.readOnly
+                                    ? _buildProductCard(product)
+                                    : _wrapDismissible(
+                                        product,
+                                        _buildProductCard(product),
+                                      );
+                              },
+                            ),
                 ),
               ],
             ),
@@ -248,8 +326,20 @@ class _ProductListScreenState extends State<ProductListScreen> {
     );
   }
 
-  Widget _wrapDismissible(Product product, Widget child) {
-    if (widget.readOnly || !_canDelete) return child;
+  Widget _wrapDismissible(
+    Product product,
+    Widget child, {
+    bool keyed = false,
+  }) {
+    if (widget.readOnly || !_canDelete) {
+      if (keyed) {
+        return KeyedSubtree(
+          key: ValueKey('prod_${product.id}'),
+          child: child,
+        );
+      }
+      return child;
+    }
     return Dismissible(
       key: ValueKey('prod_${product.id}'),
       direction: DismissDirection.endToStart,
@@ -346,6 +436,83 @@ class _ProductListScreenState extends State<ProductListScreen> {
               textAlign: TextAlign.center,
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProductReorderTile(Product product, int index) {
+    return Opacity(
+      opacity: product.isVisible ? 1 : 0.55,
+      child: Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: ListTile(
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          leading: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: SizedBox(
+              width: 56,
+              height: 56,
+              child: LocalOrAssetImage(
+                path: product.imagePath,
+                fallbackPath: _categoryImagePath(product.categoryId),
+                entity: LocalImageEntity.product,
+                fit: BoxFit.cover,
+              ),
+            ),
+          ),
+          title: Text(
+            product.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context)
+                .textTheme
+                .titleSmall
+                ?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          subtitle: Text(
+            'Rs. ${product.price.toStringAsFixed(0)}'
+            '${product.isVisible ? '' : ' · Hidden'}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip:
+                    product.isVisible ? 'Hide from catalog' : 'Show in catalog',
+                onPressed: () => _toggleProductVisible(product),
+                icon: Icon(
+                  product.isVisible ? Icons.visibility : Icons.visibility_off,
+                  color: product.isVisible
+                      ? AppColors.primary
+                      : context.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              ReorderableDragStartListener(
+                index: index,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Icon(
+                    Icons.drag_handle,
+                    color: context.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => AddProductScreen(
+                  product: product,
+                  onSave: _fetchProducts,
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

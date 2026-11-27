@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/order.dart';
+import '../services/app_settings_service.dart';
 import '../widgets/dbHelper.dart';
 import '../utils/app_colors.dart';
+import '../utils/app_prefs.dart';
 import '../utils/app_theme_extensions.dart';
 import '../utils/layout_breakpoints.dart';
 import '../utils/subscription_gate.dart';
@@ -33,9 +34,11 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
   }
 
   Future<void> _refreshFromSettings() async {
-    final prefs = await SharedPreferences.getInstance();
+    final enabled = await AppSettingsService.instance.getBool(
+      AppPrefs.enableReporting,
+      defaultValue: false,
+    );
     if (!mounted) return;
-    final enabled = prefs.getBool('enableReporting') ?? false;
     final range = FreePlanLimits.normalizeReportingRange(
       start: FreePlanLimits.today,
       end: FreePlanLimits.today,
@@ -106,8 +109,10 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
     });
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getString('timeLimit') ?? '09:00 AM';
+      final saved = await AppSettingsService.instance.getString(
+            AppPrefs.timeLimit,
+          ) ??
+          '09:00 AM';
 
       final parts = saved.split(RegExp(r'[: ]')); // ['09','15','PM']
       final hour = int.parse(parts[0]);

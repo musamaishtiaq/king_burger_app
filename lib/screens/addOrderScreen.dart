@@ -4,13 +4,12 @@ import 'dart:math' as math;
 import 'package:esc_pos_utils/esc_pos_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as im;
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../models/order.dart';
 import '../models/orderItem.dart';
 import '../models/product.dart';
 import '../models/category.dart';
 import '../services/app_mode_service.dart';
+import '../services/app_settings_service.dart';
 import '../models/device/app_mode.dart';
 import '../utils/app_colors.dart';
 import '../utils/app_prefs.dart';
@@ -19,7 +18,6 @@ import '../utils/layout_breakpoints.dart';
 import '../utils/local_image.dart';
 import '../utils/order_lifecycle_policy.dart';
 import '../models/sync/sync_status.dart';
-import '../services/order_lifecycle_service.dart';
 import '../services/sync_manager.dart';
 import '../utils/receipt_section_raster.dart';
 import '../widgets/dbHelper.dart';
@@ -122,9 +120,10 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
   }
 
   Future<void> _bootstrapNewOrder() async {
-    final prefs = await SharedPreferences.getInstance();
-    final defaultDelivery =
-        prefs.getBool(AppPrefs.defaultHomeDeliveryEnabled) ?? false;
+    final defaultDelivery = await AppSettingsService.instance.getBool(
+      AppPrefs.defaultHomeDeliveryEnabled,
+      defaultValue: false,
+    );
     await Future.wait([_fetchCategories(), _fetchProducts()]);
     if (!mounted) return;
     setState(() => _isCashOnDelivery = defaultDelivery);
@@ -136,17 +135,47 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
   }
 
   Future<void> _fetchPrintingChecks() async {
-    final prefs = await SharedPreferences.getInstance();
-    _customerSlipEnabled = prefs.getBool('customerSlipEnabled') ?? false;
-    _internalSlipEnabled = prefs.getBool('internalSlipEnabled') ?? false;
-    _custOrderDetails = prefs.getBool('custOrderDetails') ?? true;
-    _custOrderItemsFull = prefs.getBool('custOrderItemsFull') ?? true;
-    _custOrderItemsCount = prefs.getBool('custOrderItemsCount') ?? false;
-    _custPayment = prefs.getBool('custPayment') ?? true;
-    _intOrderDetails = prefs.getBool('intOrderDetails') ?? true;
-    _intOrderItemsFull = prefs.getBool('intOrderItemsFull') ?? false;
-    _intOrderItemsCount = prefs.getBool('intOrderItemsCount') ?? true;
-    _intPayment = prefs.getBool('intPayment') ?? true;
+    final settings = AppSettingsService.instance;
+    _customerSlipEnabled = await settings.getBool(
+      AppPrefs.customerSlipEnabled,
+      defaultValue: false,
+    );
+    _internalSlipEnabled = await settings.getBool(
+      AppPrefs.internalSlipEnabled,
+      defaultValue: false,
+    );
+    _custOrderDetails = await settings.getBool(
+      AppPrefs.custOrderDetails,
+      defaultValue: true,
+    );
+    _custOrderItemsFull = await settings.getBool(
+      AppPrefs.custOrderItemsFull,
+      defaultValue: true,
+    );
+    _custOrderItemsCount = await settings.getBool(
+      AppPrefs.custOrderItemsCount,
+      defaultValue: false,
+    );
+    _custPayment = await settings.getBool(
+      AppPrefs.custPayment,
+      defaultValue: true,
+    );
+    _intOrderDetails = await settings.getBool(
+      AppPrefs.intOrderDetails,
+      defaultValue: true,
+    );
+    _intOrderItemsFull = await settings.getBool(
+      AppPrefs.intOrderItemsFull,
+      defaultValue: false,
+    );
+    _intOrderItemsCount = await settings.getBool(
+      AppPrefs.intOrderItemsCount,
+      defaultValue: true,
+    );
+    _intPayment = await settings.getBool(
+      AppPrefs.intPayment,
+      defaultValue: true,
+    );
     setState(() {});
   }
 
@@ -164,7 +193,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
     setState(
       () => _categories = [
         Category(id: -1, name: 'Selected'),
-        ...cats.reversed.toList(),
+        ...cats,
       ],
     );
   }
@@ -183,7 +212,11 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
       final p = await _dbHelper.getProduct(id);
       if (p != null) merged.add(p);
     }
-    merged.sort((a, b) => (b.id ?? 0).compareTo(a.id ?? 0));
+    merged.sort((a, b) {
+      final byOrder = a.displayOrder.compareTo(b.displayOrder);
+      if (byOrder != 0) return byOrder;
+      return (a.id ?? 0).compareTo(b.id ?? 0);
+    });
     setState(() => _products = merged);
   }
 
@@ -364,9 +397,6 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
           return;
         }
         final orderId = await _dbHelper.insertOrder(newOrder, _orderItems);
-        if (OrderLifecyclePolicy.usesKitchenFlow) {
-          await OrderLifecycleService.instance.onOrderCreated(orderId);
-        }
         final syncResult = await SyncManager.instance.syncNewOrder(orderId);
         if (mounted &&
             syncResult.outcome == OrderSyncOutcome.failed &&
@@ -419,7 +449,17 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
       }
 
       widget.onSave();
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      if (widget.order == null) {
+        // Replace this create screen so stack stays List → Create (back once to list).
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (context) => AddOrderScreen(onSave: widget.onSave),
+          ),
+        );
+      } else {
+        Navigator.of(context).pop();
+      }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -966,11 +1006,12 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
     List<OrderItem> items, {
     required bool forCustomer,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
+    final settings = AppSettingsService.instance;
     final profile = await CapabilityProfile.load();
     final generator = Generator(kReceiptPaperSize, profile);
     List<int> bytes = [];
-    final shopName = prefs.getString('storeName') ?? "My Store";
+    final shopName =
+        await settings.getString(AppPrefs.storeName) ?? 'My Store';
     final grandTotal = items.fold<double>(
       0.0,
       (sum, item) => sum + item.quantity * item.price,
@@ -995,7 +1036,8 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
         ),
       );
       bytes += generator.feed(1);
-      final logoPath = prefs.getString('receiptLogoPath')?.trim() ?? '';
+      final logoPath =
+          (await settings.getString(AppPrefs.receiptLogoPath))?.trim() ?? '';
       if (logoPath.isNotEmpty) {
         final logoFile = File(logoPath);
         if (await logoFile.exists()) {
@@ -1178,8 +1220,11 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
 
   /// Sends raw ESC/POS bytes to the printer over TCP (port 9100).
   Future<void> printSlip(List<int> bytes) async {
-    final prefs = await SharedPreferences.getInstance();
-    final host = (prefs.getString('printerIp') ?? '192.168.0.100').trim();
+    final host = ((await AppSettingsService.instance.getString(
+                  AppPrefs.printerIp,
+                )) ??
+            '192.168.0.100')
+        .trim();
     if (host.isEmpty) {
       throw const FormatException('Printer IP is not set');
     }

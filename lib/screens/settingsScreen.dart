@@ -1,13 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../screens/salesReportScreen.dart';
 import '../widgets/dropdownField.dart';
 import '../screens/printerSettingsScreen.dart';
 import '../screens/backupScreen.dart';
+import '../services/app_settings_service.dart';
 import '../utils/app_colors.dart';
+import '../utils/app_prefs.dart';
 import '../utils/app_theme_extensions.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -37,19 +38,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _loadSettings() async {
-    final prefs = await SharedPreferences.getInstance();
-    _customerSlipEnabled = prefs.getBool('customerSlipEnabled') ?? false;
-    _internalSlipEnabled = prefs.getBool('internalSlipEnabled') ?? false;
+    final settings = AppSettingsService.instance;
+    _customerSlipEnabled = await settings.getBool(
+      AppPrefs.customerSlipEnabled,
+      defaultValue: false,
+    );
+    _internalSlipEnabled = await settings.getBool(
+      AppPrefs.internalSlipEnabled,
+      defaultValue: false,
+    );
 
-    _custOrderDetails = prefs.getBool('custOrderDetails') ?? true;
-    _custOrderItemsFull = prefs.getBool('custOrderItemsFull') ?? true;
-    _custOrderItemsCount = prefs.getBool('custOrderItemsCount') ?? false;
-    _custPayment = prefs.getBool('custPayment') ?? true;
+    _custOrderDetails = await settings.getBool(
+      AppPrefs.custOrderDetails,
+      defaultValue: true,
+    );
+    _custOrderItemsFull = await settings.getBool(
+      AppPrefs.custOrderItemsFull,
+      defaultValue: true,
+    );
+    _custOrderItemsCount = await settings.getBool(
+      AppPrefs.custOrderItemsCount,
+      defaultValue: false,
+    );
+    _custPayment = await settings.getBool(
+      AppPrefs.custPayment,
+      defaultValue: true,
+    );
 
-    _intOrderDetails = prefs.getBool('intOrderDetails') ?? true;
-    _intOrderItemsFull = prefs.getBool('intOrderItemsFull') ?? false;
-    _intOrderItemsCount = prefs.getBool('intOrderItemsCount') ?? true;
-    _intPayment = prefs.getBool('intPayment') ?? true;
+    _intOrderDetails = await settings.getBool(
+      AppPrefs.intOrderDetails,
+      defaultValue: true,
+    );
+    _intOrderItemsFull = await settings.getBool(
+      AppPrefs.intOrderItemsFull,
+      defaultValue: false,
+    );
+    _intOrderItemsCount = await settings.getBool(
+      AppPrefs.intOrderItemsCount,
+      defaultValue: true,
+    );
+    _intPayment = await settings.getBool(
+      AppPrefs.intPayment,
+      defaultValue: true,
+    );
 
     Timer(const Duration(milliseconds: 300), () {
       setState(() => _isLoading = false);
@@ -57,19 +88,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _setSettings() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('customerSlipEnabled', _customerSlipEnabled);
-    await prefs.setBool('internalSlipEnabled', _internalSlipEnabled);
+    final settings = AppSettingsService.instance;
+    await settings.setBool(
+      AppPrefs.customerSlipEnabled,
+      _customerSlipEnabled,
+    );
+    await settings.setBool(
+      AppPrefs.internalSlipEnabled,
+      _internalSlipEnabled,
+    );
 
-    await prefs.setBool('custOrderDetails', _custOrderDetails);
-    await prefs.setBool('custOrderItemsFull', _custOrderItemsFull);
-    await prefs.setBool('custOrderItemsCount', _custOrderItemsCount);
-    await prefs.setBool('custPayment', _custPayment);
+    await settings.setBool(AppPrefs.custOrderDetails, _custOrderDetails);
+    await settings.setBool(AppPrefs.custOrderItemsFull, _custOrderItemsFull);
+    await settings.setBool(
+      AppPrefs.custOrderItemsCount,
+      _custOrderItemsCount,
+    );
+    await settings.setBool(AppPrefs.custPayment, _custPayment);
 
-    await prefs.setBool('intOrderDetails', _intOrderDetails);
-    await prefs.setBool('intOrderItemsFull', _intOrderItemsFull);
-    await prefs.setBool('intOrderItemsCount', _intOrderItemsCount);
-    await prefs.setBool('intPayment', _intPayment);
+    await settings.setBool(AppPrefs.intOrderDetails, _intOrderDetails);
+    await settings.setBool(AppPrefs.intOrderItemsFull, _intOrderItemsFull);
+    await settings.setBool(AppPrefs.intOrderItemsCount, _intOrderItemsCount);
+    await settings.setBool(AppPrefs.intPayment, _intPayment);
   }
 
   Future<void> _saveSettings() async {
@@ -78,7 +118,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _resetSettings() async {
-    final prefs = await SharedPreferences.getInstance();
     _customerSlipEnabled = false;
     _internalSlipEnabled = false;
 

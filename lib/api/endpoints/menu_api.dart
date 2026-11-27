@@ -104,6 +104,7 @@ class MenuApi {
     String? description,
     bool isAvailable = true,
     bool isDeal = false,
+    int? displayOrder,
     List<Map<String, dynamic>>? dealComponents,
   }) async {
     await _client.putJson(
@@ -115,6 +116,7 @@ class MenuApi {
         'description': description ?? '',
         'isAvailable': isAvailable,
         'isDeal': isDeal,
+        if (displayOrder != null) 'displayOrder': displayOrder,
         if (dealComponents != null) 'dealComponents': dealComponents,
       },
     );

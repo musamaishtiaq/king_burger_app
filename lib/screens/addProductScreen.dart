@@ -65,7 +65,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
   Future<void> _loadProductCategories() async {
     final visible = await _dbHelper.getVisibleCategories();
-    var list = visible.reversed.toList();
+    var list = visible.toList();
     if (widget.product != null) {
       final cid = widget.product!.categoryId;
       final hasCurrent = list.any((c) => c.id == cid);
@@ -109,7 +109,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
         cats.where((c) => categoryIdsWithProducts.contains(c.id)).toList();
     _dealChipCategories = [
       Category(id: -1, name: 'Selected'),
-      ...filteredCats.reversed.toList()
+      ...filteredCats,
     ];
     if (_dealChipCategories.isNotEmpty) {
       _selectedDealCategoryId = _dealChipCategories.first.id;

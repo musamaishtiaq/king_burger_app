@@ -6,6 +6,7 @@ import 'config/api_config.dart';
 import 'helper/strings.dart' as string;
 import 'screens/launch/app_launch_screen.dart';
 import 'services/app_mode_service.dart';
+import 'services/app_settings_service.dart';
 import 'services/app_subscription_service.dart';
 import 'services/auth_session_service.dart';
 import 'services/catalog_seed_service.dart';
@@ -19,6 +20,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   ApiConfig.setBaseUrl(ApiConfig.hostForPlatform(isAndroid: Platform.isAndroid));
   await CatalogSeedService.instance.seedIfNeeded();
+  await AppSettingsService.instance.migrateFromSharedPreferencesIfNeeded();
   await AppThemeController.instance.load();
   await AuthSessionService.instance.load();
   await AppSubscriptionService.instance.load();

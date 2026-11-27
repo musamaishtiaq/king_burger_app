@@ -5,7 +5,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/category.dart';
@@ -18,6 +17,7 @@ import '../models/orderItem.dart';
 import '../models/product.dart';
 import '../models/sync/sync_queue_item.dart';
 import '../models/sync/sync_status.dart';
+import '../utils/app_prefs.dart';
 
 class DbHelper {
   static final DbHelper _instance = DbHelper._internal();
@@ -39,7 +39,7 @@ class DbHelper {
     String path = join(await getDatabasesPath(), 'fast_food.db');
     return await openDatabase(
       path,
-      version: 15,
+      version: 16,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -248,6 +248,32 @@ class DbHelper {
         'ON pairing_assignments(pairing_code)',
       );
     }
+    if (oldVersion < 16) {
+      await db.execute(
+        'ALTER TABLE categories ADD COLUMN displayOrder INTEGER NOT NULL DEFAULT 0',
+      );
+      await db.execute(
+        'ALTER TABLE products ADD COLUMN displayOrder INTEGER NOT NULL DEFAULT 0',
+      );
+      // Preserve previous newest-first feel: higher id → lower displayOrder.
+      await db.rawUpdate(
+        'UPDATE categories SET displayOrder = ('
+        'SELECT COUNT(*) FROM categories c2 WHERE c2.id >= categories.id'
+        ')',
+      );
+      await db.rawUpdate(
+        'UPDATE products SET displayOrder = ('
+        'SELECT COUNT(*) FROM products p2 '
+        'WHERE p2.categoryId = products.categoryId AND p2.id >= products.id'
+        ')',
+      );
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS app_settings (
+          key TEXT PRIMARY KEY NOT NULL,
+          value TEXT
+        )
+      ''');
+    }
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -257,7 +283,8 @@ class DbHelper {
         server_id TEXT,
         name TEXT,
         imagePath TEXT,
-        isVisible INTEGER NOT NULL DEFAULT 1
+        isVisible INTEGER NOT NULL DEFAULT 1,
+        displayOrder INTEGER NOT NULL DEFAULT 0
       )
     ''');
 
@@ -273,6 +300,7 @@ class DbHelper {
         productList TEXT,
         imagePath TEXT,
         isVisible INTEGER NOT NULL DEFAULT 1,
+        displayOrder INTEGER NOT NULL DEFAULT 0,
         FOREIGN KEY(categoryId) REFERENCES categories(id)
       )
     ''');
@@ -393,6 +421,13 @@ class DbHelper {
     await db.execute(
       'CREATE INDEX idx_pairing_assignments_code ON pairing_assignments(pairing_code)',
     );
+
+    await db.execute('''
+      CREATE TABLE app_settings (
+        key TEXT PRIMARY KEY NOT NULL,
+        value TEXT
+      )
+    ''');
   }
 
   /// Copies [sourcePath] into app documents and returns the new path, or null on failure.
@@ -466,6 +501,9 @@ class DbHelper {
   // Category operations
   Future<int> insertCategory(Category category) async {
     final db = await database;
+    if (category.displayOrder <= 0) {
+      category.displayOrder = await nextCategoryDisplayOrder();
+    }
     return await db.insert('categories', category.toMap());
   }
 
@@ -477,7 +515,10 @@ class DbHelper {
 
   Future<List<Category>> getCategories() async {
     final db = await database;
-    var result = await db.query('categories');
+    var result = await db.query(
+      'categories',
+      orderBy: 'displayOrder ASC, id ASC',
+    );
     return result.isNotEmpty
         ? result.map((p) => Category.fromMap(p)).toList()
         : [];
@@ -497,6 +538,9 @@ class DbHelper {
   // Product operations
   Future<int> insertProduct(Product product) async {
     final db = await database;
+    if (product.displayOrder <= 0) {
+      product.displayOrder = await nextProductDisplayOrder(product.categoryId);
+    }
     return await db.insert('products', product.toMap());
   }
 
@@ -508,7 +552,10 @@ class DbHelper {
 
   Future<List<Product>> getProducts() async {
     final db = await database;
-    var result = await db.query('products', orderBy: 'id DESC');
+    var result = await db.query(
+      'products',
+      orderBy: 'displayOrder ASC, id ASC',
+    );
     return result.isNotEmpty
         ? result.map((p) => Product.fromMap(p)).toList()
         : [];
@@ -523,7 +570,7 @@ class DbHelper {
       SELECT p.* FROM products p
       INNER JOIN categories c ON c.id = p.categoryId
       WHERE c.isVisible = 1
-      ORDER BY p.id DESC
+      ORDER BY p.displayOrder ASC, p.id ASC
     ''');
     return maps.map((m) => Product.fromMap(m)).toList();
   }
@@ -552,6 +599,7 @@ class DbHelper {
       'categories',
       where: 'isVisible = ?',
       whereArgs: [1],
+      orderBy: 'displayOrder ASC, id ASC',
     );
     return result.isNotEmpty
         ? result.map((p) => Category.fromMap(p)).toList()
@@ -564,7 +612,7 @@ class DbHelper {
       SELECT p.* FROM products p
       INNER JOIN categories c ON c.id = p.categoryId
       WHERE p.isVisible = 1 AND c.isVisible = 1
-      ORDER BY p.id DESC
+      ORDER BY p.displayOrder ASC, p.id ASC
     ''');
     return maps.map((m) => Product.fromMap(m)).toList();
   }
@@ -575,15 +623,106 @@ class DbHelper {
       SELECT p.* FROM products p
       INNER JOIN categories c ON c.id = p.categoryId
       WHERE p.isDeal = 0 AND p.isVisible = 1 AND c.isVisible = 1
-      ORDER BY p.id DESC
+      ORDER BY p.displayOrder ASC, p.id ASC
     ''');
     return maps.map((m) => Product.fromMap(m)).toList();
   }
 
+  Future<int> nextCategoryDisplayOrder() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT COALESCE(MAX(displayOrder), 0) + 1 AS next FROM categories',
+    );
+    return (rows.first['next'] as num?)?.toInt() ?? 1;
+  }
+
+  Future<int> nextProductDisplayOrder(int categoryId) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT COALESCE(MAX(displayOrder), 0) + 1 AS next FROM products '
+      'WHERE categoryId = ?',
+      [categoryId],
+    );
+    return (rows.first['next'] as num?)?.toInt() ?? 1;
+  }
+
+  /// Persists category order from a list already sorted as the user wants it shown.
+  Future<void> saveCategoryDisplayOrders(List<Category> ordered) async {
+    final db = await database;
+    final batch = db.batch();
+    for (var i = 0; i < ordered.length; i++) {
+      final id = ordered[i].id;
+      if (id == null) continue;
+      batch.update(
+        'categories',
+        {'displayOrder': i + 1},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    }
+    await batch.commit(noResult: true);
+  }
+
+  /// Persists product order within one category (list already in desired order).
+  Future<void> saveProductDisplayOrders(List<Product> ordered) async {
+    final db = await database;
+    final batch = db.batch();
+    for (var i = 0; i < ordered.length; i++) {
+      final id = ordered[i].id;
+      if (id == null) continue;
+      batch.update(
+        'products',
+        {'displayOrder': i + 1},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    }
+    await batch.commit(noResult: true);
+  }
+
+  // App settings (key/value) — survives OS cache clears better than SharedPreferences alone.
+  Future<String?> getAppSetting(String key) async {
+    final db = await database;
+    final rows = await db.query(
+      'app_settings',
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['value'] as String?;
+  }
+
+  Future<void> setAppSetting(String key, String? value) async {
+    final db = await database;
+    if (value == null) {
+      await db.delete('app_settings', where: 'key = ?', whereArgs: [key]);
+      return;
+    }
+    await db.insert(
+      'app_settings',
+      {'key': key, 'value': value},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<Map<String, String>> getAllAppSettings() async {
+    final db = await database;
+    final rows = await db.query('app_settings');
+    final map = <String, String>{};
+    for (final row in rows) {
+      final k = row['key'] as String?;
+      final v = row['value'] as String?;
+      if (k != null && v != null) map[k] = v;
+    }
+    return map;
+  }
+
   // Order operations
   Future<TimeOfDay> getSavedShiftStartTime() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString('timeLimit') ?? '09:00 AM'; // default 9 AM
+    final saved =
+        await getAppSetting(AppPrefs.timeLimit) ?? '09:00 AM'; // default 9 AM
     // saved format: HH:MM AM/PM  (e.g. "09:15 PM")
 
     final parts = saved.split(RegExp(r'[: ]')); // ['09','15','PM']
@@ -690,15 +829,16 @@ class DbHelper {
   }
 
   Future<String> getNextOrderNo({String? appLetterOverride}) async {
-    final prefs = await SharedPreferences.getInstance();
     final db = await database;
     final start = await getShiftStart();
     final end = await getShiftEnd();
 
-    final appLetter = (appLetterOverride ?? prefs.getString('appLetter') ?? 'A')
+    final storedLetter = await getAppSetting(AppPrefs.appLetter);
+    final appLetter = (appLetterOverride ?? storedLetter ?? 'A')
         .trim()
         .toUpperCase();
-    final orderNoMaxLength = prefs.getInt('orderNoMaxLength') ?? 4;
+    final maxLenRaw = await getAppSetting(AppPrefs.orderNoMaxLength);
+    final orderNoMaxLength = int.tryParse(maxLenRaw ?? '') ?? 4;
     final prefix = '${appLetter}_';
 
     final result = await db.rawQuery(
@@ -718,24 +858,28 @@ class DbHelper {
     return '$prefix${(count + 1).toString().padLeft(orderNoMaxLength, '0')}';
   }
 
-  static const String _kOrderDedupAnchorMs = 'orderDedupAnchorEpochMs';
-
-  /// Rolling 24h window anchored in prefs; resets when expired. Used to cap
-  /// duplicate rows with the same [orderNumber] (e.g. repeated Save taps).
+  /// Rolling 24h window anchored in app_settings; resets when expired. Used to
+  /// cap duplicate rows with the same [orderNumber] (e.g. repeated Save taps).
   Future<DateTimeRange> _orderNumberDedupWindow() async {
-    final prefs = await SharedPreferences.getInstance();
     final now = DateTime.now();
-    final existing = prefs.getInt(_kOrderDedupAnchorMs);
+    final existingRaw = await getAppSetting(AppPrefs.orderDedupAnchorEpochMs);
+    final existing = int.tryParse(existingRaw ?? '');
     DateTime anchor;
     if (existing == null) {
       anchor = DateTime(now.year, now.month, now.day);
-      await prefs.setInt(_kOrderDedupAnchorMs, anchor.millisecondsSinceEpoch);
+      await setAppSetting(
+        AppPrefs.orderDedupAnchorEpochMs,
+        anchor.millisecondsSinceEpoch.toString(),
+      );
     } else {
       anchor = DateTime.fromMillisecondsSinceEpoch(existing);
       final end = anchor.add(const Duration(hours: 24));
       if (now.isAfter(end)) {
         anchor = DateTime(now.year, now.month, now.day);
-        await prefs.setInt(_kOrderDedupAnchorMs, anchor.millisecondsSinceEpoch);
+        await setAppSetting(
+          AppPrefs.orderDedupAnchorEpochMs,
+          anchor.millisecondsSinceEpoch.toString(),
+        );
       }
     }
     final windowEnd = anchor.add(const Duration(hours: 24));

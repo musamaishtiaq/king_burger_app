@@ -50,13 +50,15 @@ class CatalogSeedService {
     final categoryIdByKey = <String, int>{};
     final categoryImageByKey = <String, String?>{};
 
+    var categoryOrder = 0;
     for (final raw in categories) {
       final map = Map<String, dynamic>.from(raw as Map);
       final key = map['key'] as String;
       final name = map['name'] as String;
+      categoryOrder++;
       final id = await db.insert(
         'categories',
-        Category(name: name).toMap(),
+        Category(name: name, displayOrder: categoryOrder).toMap(),
       );
       categoryIdByKey[key] = id;
 
@@ -85,12 +87,16 @@ class CatalogSeedService {
     final deals =
         productMaps.where((m) => m['isDeal'] == true).toList(growable: false);
 
+    final productOrderByCategory = <int, int>{};
+
     Future<int?> insertProductRow(Map<String, dynamic> map) async {
       final categoryKey = map['categoryKey'] as String;
       final categoryId = categoryIdByKey[categoryKey];
       if (categoryId == null) return null;
 
       final isDeal = map['isDeal'] == true;
+      final nextOrder = (productOrderByCategory[categoryId] ?? 0) + 1;
+      productOrderByCategory[categoryId] = nextOrder;
       final product = Product(
         name: map['name'] as String,
         categoryId: categoryId,
@@ -103,6 +109,7 @@ class CatalogSeedService {
                 productIdByKey,
               )
             : null,
+        displayOrder: nextOrder,
       );
       final id = await db.insert('products', product.toMap());
 

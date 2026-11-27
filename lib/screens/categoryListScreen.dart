@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/category.dart';
 import '../screens/addCategoryScreen.dart';
+import '../services/app_settings_service.dart';
 import '../utils/app_colors.dart';
+import '../utils/app_prefs.dart';
 import '../utils/app_theme_extensions.dart';
 import '../utils/layout_breakpoints.dart';
 import '../utils/local_image.dart';
@@ -20,6 +21,7 @@ class _CategoryListScreenState extends State<CategoryListScreen> {
   final DbHelper _dbHelper = DbHelper();
   List<Category> _categories = [];
   bool _canDelete = false;
+  bool _reordering = false;
 
   @override
   void initState() {
@@ -28,17 +30,21 @@ class _CategoryListScreenState extends State<CategoryListScreen> {
   }
 
   Future<void> _fetchDelete() async {
-    final prefs = await SharedPreferences.getInstance();
+    final canDelete = await AppSettingsService.instance.getBool(
+      AppPrefs.enableDelete,
+      defaultValue: false,
+    );
     if (!mounted) return;
     setState(() {
-      _canDelete = prefs.getBool('enableDelete') ?? false;
+      _canDelete = canDelete;
     });
   }
 
   Future<void> _fetchCategories() async {
     final categories = await _dbHelper.getCategories();
+    if (!mounted) return;
     setState(() {
-      _categories = categories.reversed.toList();
+      _categories = categories;
     });
   }
 
@@ -59,10 +65,30 @@ class _CategoryListScreenState extends State<CategoryListScreen> {
     _fetchCategories();
   }
 
+  Future<void> _onReorder(int oldIndex, int newIndex) async {
+    if (_reordering) return;
+    setState(() {
+      if (newIndex > oldIndex) newIndex -= 1;
+      final item = _categories.removeAt(oldIndex);
+      _categories.insert(newIndex, item);
+      _reordering = true;
+    });
+    try {
+      await CatalogService.instance.reorderCategories(_categories);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save order: $e')),
+        );
+        await _fetchCategories();
+      }
+    } finally {
+      if (mounted) setState(() => _reordering = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final filteredCategories = _categories.toList();
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('Categories'),
@@ -73,19 +99,21 @@ class _CategoryListScreenState extends State<CategoryListScreen> {
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: contentMaxWidth(context)),
-            child: filteredCategories.isEmpty
+            child: _categories.isEmpty
                 ? _buildEmptyState()
-                : ListView.builder(
+                : ReorderableListView.builder(
+                    buildDefaultDragHandles: false,
                     padding: EdgeInsets.fromLTRB(
                       horizontalScreenPadding(context),
                       8,
                       horizontalScreenPadding(context),
                       rootTabBodyBottomScrollPadding(context),
                     ),
-                    itemCount: filteredCategories.length,
+                    itemCount: _categories.length,
+                    onReorder: _onReorder,
                     itemBuilder: (context, index) {
-                      final category = filteredCategories[index];
-                      final tile = _buildCategoryTile(category);
+                      final category = _categories[index];
+                      final tile = _buildCategoryTile(category, index);
                       if (_canDelete) {
                         return Dismissible(
                           key: ValueKey('cat_${category.id}'),
@@ -106,34 +134,34 @@ class _CategoryListScreenState extends State<CategoryListScreen> {
                           ),
                           confirmDismiss: (direction) async {
                             return await showDialog<bool>(
-                              context: context,
-                              builder: (context) {
-                                return AlertDialog(
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(18),
-                                  ),
-                                  title: const Text('Delete Category'),
-                                  content: const Text(
-                                    'Are you sure you want to delete this category?',
-                                  ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () =>
-                                          Navigator.of(context).pop(false),
-                                      child: const Text('Cancel'),
-                                    ),
-                                    TextButton(
-                                      onPressed: () =>
-                                          Navigator.of(context).pop(true),
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: AppColors.error,
+                                  context: context,
+                                  builder: (context) {
+                                    return AlertDialog(
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(18),
                                       ),
-                                      child: const Text('Delete'),
-                                    ),
-                                  ],
-                                );
-                              },
-                            ) ??
+                                      title: const Text('Delete Category'),
+                                      content: const Text(
+                                        'Are you sure you want to delete this category?',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.of(context).pop(false),
+                                          child: const Text('Cancel'),
+                                        ),
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.of(context).pop(true),
+                                          style: TextButton.styleFrom(
+                                            foregroundColor: AppColors.error,
+                                          ),
+                                          child: const Text('Delete'),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ) ??
                                 false;
                           },
                           onDismissed: (direction) async {
@@ -143,7 +171,8 @@ class _CategoryListScreenState extends State<CategoryListScreen> {
                               if (mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                      content: Text('Delete failed: $e')),
+                                    content: Text('Delete failed: $e'),
+                                  ),
                                 );
                                 await _fetchCategories();
                               }
@@ -152,7 +181,10 @@ class _CategoryListScreenState extends State<CategoryListScreen> {
                           child: tile,
                         );
                       }
-                      return tile;
+                      return KeyedSubtree(
+                        key: ValueKey('cat_${category.id}'),
+                        child: tile,
+                      );
                     },
                   ),
           ),
@@ -173,7 +205,7 @@ class _CategoryListScreenState extends State<CategoryListScreen> {
     );
   }
 
-  Widget _buildCategoryTile(Category category) {
+  Widget _buildCategoryTile(Category category, int index) {
     return Opacity(
       opacity: category.isVisible ? 1 : 0.55,
       child: Card(
@@ -210,7 +242,8 @@ class _CategoryListScreenState extends State<CategoryListScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               IconButton(
-                tooltip: category.isVisible ? 'Hide from catalog' : 'Show in catalog',
+                tooltip:
+                    category.isVisible ? 'Hide from catalog' : 'Show in catalog',
                 onPressed: () => _toggleCategoryVisible(category),
                 icon: Icon(
                   category.isVisible ? Icons.visibility : Icons.visibility_off,
@@ -219,10 +252,15 @@ class _CategoryListScreenState extends State<CategoryListScreen> {
                       : context.colorScheme.onSurfaceVariant,
                 ),
               ),
-              Icon(
-                Icons.arrow_forward_ios,
-                size: 16,
-                color: context.colorScheme.onSurfaceVariant,
+              ReorderableDragStartListener(
+                index: index,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Icon(
+                    Icons.drag_handle,
+                    color: context.colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
             ],
           ),
@@ -243,40 +281,46 @@ class _CategoryListScreenState extends State<CategoryListScreen> {
   }
 
   Widget _buildEmptyState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 76,
-              height: 76,
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: const Icon(
-                Icons.category_outlined,
-                size: 34,
-                color: AppColors.primary,
-              ),
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        SizedBox(height: MediaQuery.sizeOf(context).height * 0.2),
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 76,
+                  height: 76,
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  child: const Icon(
+                    Icons.category_outlined,
+                    size: 34,
+                    color: AppColors.primary,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'No Categories Found',
+                  style: Theme.of(context).textTheme.titleLarge,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Add a category to get started.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                  textAlign: TextAlign.center,
+                ),
+              ],
             ),
-            const SizedBox(height: 14),
-            Text(
-              'No Categories Found',
-              style: Theme.of(context).textTheme.titleLarge,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Add a category to get started.',
-              style: Theme.of(context).textTheme.bodySmall,
-              textAlign: TextAlign.center,
-            ),
-          ],
+          ),
         ),
-      ),
+      ],
     );
   }
 }

@@ -225,17 +225,18 @@ class MenuSyncService extends ChangeNotifier {
   Future<void> _pushLocalMenuToServer() async {
     final shopId = AuthSessionService.instance.shopId!;
     final categories = await _db.getCategories();
-    var displayOrder = 0;
 
     for (final category in categories) {
       if (category.serverId != null && category.serverId!.isNotEmpty) {
         continue;
       }
-      displayOrder++;
+      final order = category.displayOrder > 0
+          ? category.displayOrder
+          : await _db.nextCategoryDisplayOrder();
       final response = await _menuApi.createCategory(
         shopId: shopId,
         name: category.name,
-        displayOrder: displayOrder,
+        displayOrder: order,
       );
       if (response.categoryId.isEmpty) {
         throw StateError(
@@ -243,7 +244,7 @@ class MenuSyncService extends ChangeNotifier {
         );
       }
       await _db.updateCategory(
-        category.copyWith(serverId: response.categoryId),
+        category.copyWith(serverId: response.categoryId, displayOrder: order),
       );
     }
 
@@ -260,9 +261,9 @@ class MenuSyncService extends ChangeNotifier {
       final categoryServerId = category?.serverId;
       if (categoryServerId == null || categoryServerId.isEmpty) continue;
 
-      final productsInCategory = products
-          .where((item) => item.categoryId == product.categoryId)
-          .length;
+      final order = product.displayOrder > 0
+          ? product.displayOrder
+          : await _db.nextProductDisplayOrder(product.categoryId);
 
       final response = await _menuApi.createProduct(
         shopId: shopId,
@@ -270,7 +271,7 @@ class MenuSyncService extends ChangeNotifier {
         name: product.name,
         price: product.price,
         description: product.info,
-        displayOrder: productsInCategory,
+        displayOrder: order,
         isAvailable: product.isVisible,
         isDeal: product.isDeal,
         dealComponents: await dealComponentsForProduct(product),
@@ -282,7 +283,7 @@ class MenuSyncService extends ChangeNotifier {
       }
 
       await _db.updateProduct(
-        product.copyWith(serverId: response.productId),
+        product.copyWith(serverId: response.productId, displayOrder: order),
       );
     }
   }
@@ -493,6 +494,9 @@ class MenuSyncService extends ChangeNotifier {
         name: apiCat.name,
         imagePath: existing?.imagePath,
         isVisible: apiCat.isActive,
+        displayOrder: apiCat.displayOrder > 0
+            ? apiCat.displayOrder
+            : (existing?.displayOrder ?? 0),
       );
 
       if (existing?.id != null) {
@@ -531,6 +535,9 @@ class MenuSyncService extends ChangeNotifier {
         productList: dealList,
         imagePath: existing?.imagePath,
         isVisible: apiProd.isAvailable,
+        displayOrder: apiProd.displayOrder > 0
+            ? apiProd.displayOrder
+            : (existing?.displayOrder ?? 0),
       );
 
       if (existing?.id != null) {
@@ -623,16 +630,22 @@ class MenuSyncService extends ChangeNotifier {
 
   Future<Category> createCategoryOnCloud(Category category) async {
     final shopId = AuthSessionService.instance.shopId!;
-    final categories = await _db.getCategories();
+    final order = category.displayOrder > 0
+        ? category.displayOrder
+        : await _db.nextCategoryDisplayOrder();
     final response = await _menuApi.createCategory(
       shopId: shopId,
       name: category.name,
-      displayOrder: categories.length + 1,
+      displayOrder: order,
     );
     final localId = await _db.insertCategory(
-      category.copyWith(serverId: response.categoryId),
+      category.copyWith(serverId: response.categoryId, displayOrder: order),
     );
-    return category.copyWith(id: localId, serverId: response.categoryId);
+    return category.copyWith(
+      id: localId,
+      serverId: response.categoryId,
+      displayOrder: order,
+    );
   }
 
   Future<void> updateCategoryOnCloud(Category category) async {
@@ -647,6 +660,7 @@ class MenuSyncService extends ChangeNotifier {
       categoryId: serverId,
       name: category.name,
       isActive: category.isVisible,
+      displayOrder: category.displayOrder > 0 ? category.displayOrder : null,
     );
     await _db.updateCategory(category);
   }
@@ -673,9 +687,9 @@ class MenuSyncService extends ChangeNotifier {
       return product.copyWith(id: id);
     }
 
-    final productsInCategory = (await _db.getProducts())
-        .where((p) => p.categoryId == product.categoryId)
-        .length;
+    final order = product.displayOrder > 0
+        ? product.displayOrder
+        : await _db.nextProductDisplayOrder(product.categoryId);
 
     final response = await _menuApi.createProduct(
       shopId: shopId,
@@ -683,16 +697,20 @@ class MenuSyncService extends ChangeNotifier {
       name: product.name,
       price: product.price,
       description: product.info,
-      displayOrder: productsInCategory + 1,
+      displayOrder: order,
       isAvailable: product.isVisible,
       isDeal: product.isDeal,
       dealComponents: await dealComponentsForProduct(product),
     );
 
     final localId = await _db.insertProduct(
-      product.copyWith(serverId: response.productId),
+      product.copyWith(serverId: response.productId, displayOrder: order),
     );
-    return product.copyWith(id: localId, serverId: response.productId);
+    return product.copyWith(
+      id: localId,
+      serverId: response.productId,
+      displayOrder: order,
+    );
   }
 
   Future<void> updateProductOnCloud(Product product) async {
@@ -715,9 +733,58 @@ class MenuSyncService extends ChangeNotifier {
       description: product.info,
       isAvailable: product.isVisible,
       isDeal: product.isDeal,
+      displayOrder: product.displayOrder > 0 ? product.displayOrder : null,
       dealComponents: await dealComponentsForProduct(product),
     );
     await _db.updateProduct(product);
+  }
+
+  /// Persists local display orders, then pushes each linked item to the cloud.
+  Future<void> pushCategoryDisplayOrders(List<Category> ordered) async {
+    await _db.saveCategoryDisplayOrders(ordered);
+    if (!canWriteMenu) return;
+
+    final shopId = AuthSessionService.instance.shopId!;
+    final categories = await _db.getCategories();
+    for (final category in categories) {
+      final serverId = category.serverId;
+      if (serverId == null || serverId.isEmpty) continue;
+      await _menuApi.updateCategory(
+        shopId: shopId,
+        categoryId: serverId,
+        name: category.name,
+        isActive: category.isVisible,
+        displayOrder: category.displayOrder,
+      );
+    }
+  }
+
+  Future<void> pushProductDisplayOrders(List<Product> ordered) async {
+    await _db.saveProductDisplayOrders(ordered);
+    if (!canWriteMenu) return;
+
+    final shopId = AuthSessionService.instance.shopId!;
+    for (var i = 0; i < ordered.length; i++) {
+      final product = ordered[i];
+      final serverId = product.serverId;
+      if (serverId == null || serverId.isEmpty) continue;
+      final category = await _db.getCategory(product.categoryId);
+      final categoryServerId = category?.serverId;
+      if (categoryServerId == null || categoryServerId.isEmpty) continue;
+
+      await _menuApi.updateProduct(
+        shopId: shopId,
+        productId: serverId,
+        categoryId: categoryServerId,
+        name: product.name,
+        price: product.price,
+        description: product.info,
+        isAvailable: product.isVisible,
+        isDeal: product.isDeal,
+        displayOrder: i + 1,
+        dealComponents: await dealComponentsForProduct(product),
+      );
+    }
   }
 
   Future<void> deleteProductOnCloud(Product product) async {

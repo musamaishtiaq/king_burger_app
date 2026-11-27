@@ -67,4 +67,22 @@ class CatalogService {
   Future<void> syncMenuFromCloud({bool force = false}) async {
     await _menu.pullMenuIfStale(force: force);
   }
+
+  /// [ordered] is the full category list in the desired on-screen order.
+  Future<void> reorderCategories(List<Category> ordered) async {
+    if (_menu.canWriteMenu) {
+      await _menu.pushCategoryDisplayOrders(ordered);
+      return;
+    }
+    await _db.saveCategoryDisplayOrders(ordered);
+  }
+
+  /// [ordered] is products for one category (or a contiguous group) in desired order.
+  Future<void> reorderProducts(List<Product> ordered) async {
+    if (_menu.canWriteMenu) {
+      await _menu.pushProductDisplayOrders(ordered);
+      return;
+    }
+    await _db.saveProductDisplayOrders(ordered);
+  }
 }

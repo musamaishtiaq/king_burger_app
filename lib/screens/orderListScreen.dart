@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/device/app_mode.dart';
 import '../models/order.dart';
 import '../models/orderItem.dart';
 import '../models/product.dart';
+import '../services/app_settings_service.dart';
 import '../widgets/add_new_fab.dart';
 import '../widgets/dbHelper.dart';
 import '../screens/addOrderScreen.dart';
@@ -13,6 +13,7 @@ import '../screens/printerSettingsScreen.dart';
 import '../screens/salesReportScreen.dart';
 import '../screens/backupScreen.dart';
 import '../utils/app_colors.dart';
+import '../utils/app_prefs.dart';
 import '../utils/app_theme_extensions.dart';
 import '../utils/layout_breakpoints.dart';
 import '../utils/main_tab_index.dart';
@@ -62,10 +63,13 @@ class _OrderListScreenState extends State<OrderListScreen> {
   }
 
   Future<void> _fetchDelete() async {
-    final prefs = await SharedPreferences.getInstance();
+    final canDelete = await AppSettingsService.instance.getBool(
+      AppPrefs.enableDelete,
+      defaultValue: false,
+    );
     if (!mounted) return;
     setState(() {
-      _canDelete = prefs.getBool('enableDelete') ?? false;
+      _canDelete = canDelete;
     });
   }
 
@@ -364,7 +368,9 @@ class _OrderListScreenState extends State<OrderListScreen> {
             MaterialPageRoute(
               builder: (context) => AddOrderScreen(onSave: _fetchOrders),
             ),
-          );
+          ).then((_) {
+            if (mounted) _fetchOrders();
+          });
         },
       ),
     );

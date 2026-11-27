@@ -5,8 +5,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/app_settings_service.dart';
 import '../utils/app_colors.dart';
 import '../utils/app_prefs.dart';
 import '../utils/app_theme_controller.dart';
@@ -19,8 +19,6 @@ class PrinterSettingsScreen extends StatefulWidget {
 }
 
 const String _defaultPrinterIp = '192.168.0.100';
-const String _prefReceiptLogoPath = 'receiptLogoPath';
-const String _prefEnableReporting = 'enableReporting';
 
 bool _isValidIpv4(String s) {
   final parts = s.trim().split('.');
@@ -74,37 +72,45 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
   }
 
   Future<void> _loadSettings() async {
-    final prefs = await SharedPreferences.getInstance();
+    final settings = AppSettingsService.instance;
 
-    _storeName = prefs.getString('storeName') ?? "My Store";
-    _printerIp = prefs.getString('printerIp') ?? _defaultPrinterIp;
-    String savedTime =
-        prefs.getString('timeLimit') ??
+    _storeName =
+        await settings.getString(AppPrefs.storeName) ?? 'My Store';
+    _printerIp =
+        await settings.getString(AppPrefs.printerIp) ?? _defaultPrinterIp;
+    final savedTime = await settings.getString(AppPrefs.timeLimit) ??
         '$_selectedHour:$_selectedMinute $_selectedAmPm';
-    List<String> timeParts = savedTime.split(RegExp(r'[: ]'));
+    final timeParts = savedTime.split(RegExp(r'[: ]'));
     _selectedHour = timeParts[0].padLeft(2, '0');
     _selectedMinute = timeParts[1].padLeft(2, '0');
     _selectedAmPm = timeParts[2];
 
-    _enableDelete = prefs.getBool('enableDelete') ?? false;
-    _enableReporting = prefs.getBool(_prefEnableReporting) ?? false;
-    _defaultHomeDelivery =
-        prefs.getBool(AppPrefs.defaultHomeDeliveryEnabled) ?? false;
-    _appThemeMode =
-        prefs.getString(AppThemeController.prefKey) ??
+    _enableDelete =
+        await settings.getBool(AppPrefs.enableDelete, defaultValue: false);
+    _enableReporting =
+        await settings.getBool(AppPrefs.enableReporting, defaultValue: false);
+    _defaultHomeDelivery = await settings.getBool(
+      AppPrefs.defaultHomeDeliveryEnabled,
+      defaultValue: false,
+    );
+    _appThemeMode = await settings.getString(AppThemeController.prefKey) ??
         AppThemeController.modeLight;
     if (_appThemeMode != AppThemeController.modeDark) {
       _appThemeMode = AppThemeController.modeLight;
     }
-    _appLetter = prefs.getString('appLetter') ?? 'A';
-    _orderNoMaxLength = prefs.getInt('orderNoMaxLength') ?? 4;
+    _appLetter = await settings.getString(AppPrefs.appLetter) ?? 'A';
+    _orderNoMaxLength = await settings.getInt(
+      AppPrefs.orderNoMaxLength,
+      defaultValue: 4,
+    );
 
-    final logoPath = prefs.getString(_prefReceiptLogoPath)?.trim();
+    final logoPath =
+        (await settings.getString(AppPrefs.receiptLogoPath))?.trim();
     if (logoPath != null && logoPath.isNotEmpty) {
       if (await File(logoPath).exists()) {
         _receiptLogoPath = logoPath;
       } else {
-        await prefs.remove(_prefReceiptLogoPath);
+        await settings.remove(AppPrefs.receiptLogoPath);
         _receiptLogoPath = null;
       }
     } else {
@@ -117,29 +123,29 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
   }
 
   Future<void> _setSettings() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('storeName', _storeName);
-    await prefs.setString('printerIp', _printerIp.trim());
-    await prefs.setString(
-      'timeLimit',
+    final settings = AppSettingsService.instance;
+    await settings.setString(AppPrefs.storeName, _storeName);
+    await settings.setString(AppPrefs.printerIp, _printerIp.trim());
+    await settings.setString(
+      AppPrefs.timeLimit,
       '$_selectedHour:$_selectedMinute $_selectedAmPm',
     );
 
-    await prefs.setBool('enableDelete', _enableDelete);
-    await prefs.setBool(_prefEnableReporting, _enableReporting);
-    await prefs.setBool(
+    await settings.setBool(AppPrefs.enableDelete, _enableDelete);
+    await settings.setBool(AppPrefs.enableReporting, _enableReporting);
+    await settings.setBool(
       AppPrefs.defaultHomeDeliveryEnabled,
       _defaultHomeDelivery,
     );
-    await prefs.setString(AppThemeController.prefKey, _appThemeMode);
-    await prefs.setString('appLetter', _appLetter);
-    await prefs.setInt('orderNoMaxLength', _orderNoMaxLength);
+    await settings.setString(AppThemeController.prefKey, _appThemeMode);
+    await settings.setString(AppPrefs.appLetter, _appLetter);
+    await settings.setInt(AppPrefs.orderNoMaxLength, _orderNoMaxLength);
 
     final logo = _receiptLogoPath?.trim();
     if (logo == null || logo.isEmpty) {
-      await prefs.remove(_prefReceiptLogoPath);
+      await settings.remove(AppPrefs.receiptLogoPath);
     } else {
-      await prefs.setString(_prefReceiptLogoPath, logo);
+      await settings.setString(AppPrefs.receiptLogoPath, logo);
     }
   }
 
@@ -158,8 +164,10 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     final destPath = p.join(root.path, 'receipt_logo$safeExt');
     await src.copy(destPath);
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefReceiptLogoPath, destPath);
+    await AppSettingsService.instance.setString(
+      AppPrefs.receiptLogoPath,
+      destPath,
+    );
 
     if (mounted) {
       setState(() => _receiptLogoPath = destPath);
@@ -174,8 +182,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
         if (await f.exists()) await f.delete();
       } catch (_) {}
     }
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_prefReceiptLogoPath);
+    await AppSettingsService.instance.remove(AppPrefs.receiptLogoPath);
     if (mounted) setState(() => _receiptLogoPath = null);
   }
 

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+
+import '../services/app_settings_service.dart';
+import 'app_prefs.dart';
 
 /// Persists and broadcasts app light/dark mode from Printer Settings.
 class AppThemeController extends ChangeNotifier {
@@ -8,7 +10,7 @@ class AppThemeController extends ChangeNotifier {
 
   static final AppThemeController instance = AppThemeController._();
 
-  static const String prefKey = 'appThemeMode';
+  static const String prefKey = AppPrefs.appThemeMode;
   static const String modeLight = 'light';
   static const String modeDark = 'dark';
 
@@ -20,16 +22,16 @@ class AppThemeController extends ChangeNotifier {
       _themeMode == ThemeMode.dark ? modeDark : modeLight;
 
   Future<void> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    _applyModeString(prefs.getString(prefKey) ?? modeLight, notify: false);
+    final settings = AppSettingsService.instance;
+    final raw = await settings.getString(prefKey) ?? modeLight;
+    _applyModeString(raw, notify: false);
     _syncSystemChrome();
     notifyListeners();
   }
 
   Future<void> setModeString(String mode) async {
     final normalized = mode == modeDark ? modeDark : modeLight;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(prefKey, normalized);
+    await AppSettingsService.instance.setString(prefKey, normalized);
     _applyModeString(normalized);
   }
 

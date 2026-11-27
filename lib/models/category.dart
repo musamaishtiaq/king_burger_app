@@ -4,6 +4,7 @@ class Category {
   String name;
   String? imagePath;
   bool isVisible;
+  int displayOrder;
 
   Category({
     this.id,
@@ -11,6 +12,7 @@ class Category {
     required this.name,
     this.imagePath,
     this.isVisible = true,
+    this.displayOrder = 0,
   });
 
   Category copyWith({
@@ -19,6 +21,7 @@ class Category {
     String? name,
     String? imagePath,
     bool? isVisible,
+    int? displayOrder,
   }) {
     return Category(
       id: id ?? this.id,
@@ -26,6 +29,7 @@ class Category {
       name: name ?? this.name,
       imagePath: imagePath ?? this.imagePath,
       isVisible: isVisible ?? this.isVisible,
+      displayOrder: displayOrder ?? this.displayOrder,
     );
   }
 
@@ -36,6 +40,7 @@ class Category {
       'name': name,
       'imagePath': imagePath,
       'isVisible': isVisible ? 1 : 0,
+      'displayOrder': displayOrder,
     };
   }
 
@@ -47,6 +52,7 @@ class Category {
       name: map['name'],
       imagePath: map['imagePath'] as String?,
       isVisible: vis == null ? true : vis == 1,
+      displayOrder: (map['displayOrder'] as int?) ?? 0,
     );
   }
 }

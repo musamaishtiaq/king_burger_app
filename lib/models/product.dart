@@ -9,6 +9,7 @@ class Product {
   List<int>? productList;
   String? imagePath;
   bool isVisible;
+  int displayOrder;
 
   Product({
     this.id,
@@ -21,6 +22,7 @@ class Product {
     this.productList,
     this.imagePath,
     this.isVisible = true,
+    this.displayOrder = 0,
   });
 
   Product copyWith({
@@ -34,6 +36,7 @@ class Product {
     List<int>? productList,
     String? imagePath,
     bool? isVisible,
+    int? displayOrder,
   }) {
     return Product(
       id: id ?? this.id,
@@ -46,6 +49,7 @@ class Product {
       productList: productList ?? this.productList,
       imagePath: imagePath ?? this.imagePath,
       isVisible: isVisible ?? this.isVisible,
+      displayOrder: displayOrder ?? this.displayOrder,
     );
   }
 
@@ -61,6 +65,7 @@ class Product {
       'productList': productList?.join(',') ?? '',
       'imagePath': imagePath,
       'isVisible': isVisible ? 1 : 0,
+      'displayOrder': displayOrder,
     };
   }
 
@@ -79,6 +84,7 @@ class Product {
           : [],
       imagePath: map['imagePath'] as String?,
       isVisible: vis == null ? true : vis == 1,
+      displayOrder: (map['displayOrder'] as int?) ?? 0,
     );
   }
 }

@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../models/device/secondary_account.dart';
+import '../../../services/app_settings_service.dart';
 import '../../../services/secondary_accounts_service.dart';
+import '../../../utils/app_prefs.dart';
 import '../../../utils/layout_breakpoints.dart';
 import '../../../widgets/dbHelper.dart';
 
@@ -53,8 +54,10 @@ class _SecondaryAccountFormScreenState extends State<SecondaryAccountFormScreen>
 
   Future<void> _loadUsedLetters() async {
     final accounts = await _db.getSecondaryAccounts();
-    final prefs = await SharedPreferences.getInstance();
-    final primaryLetter = (prefs.getString('appLetter') ?? 'A').toUpperCase();
+    final primaryLetter =
+        ((await AppSettingsService.instance.getString(AppPrefs.appLetter)) ??
+                'A')
+            .toUpperCase();
     if (!mounted) return;
     setState(() {
       _usedLetters = accounts
